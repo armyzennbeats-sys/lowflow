@@ -104,5 +104,5 @@ jobs:
         run: |
           gh release create "v1.0.${{ github.run_number }}" dist/LowFlow-macOS.zip \
             --title "LowFlow 1.0.${{ github.run_number }} (macOS)" \
-            --notes "Download LowFlow-macOS.zip below. See INSTALL.txt inside for setup in FL Studio." \
+            --notes-file RELEASE_NOTES.md \
             --latest
