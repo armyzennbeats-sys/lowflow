@@ -2,12 +2,14 @@
 
 Deep synth bass for house (VST3 / AU / Standalone). Sister plugin to [LowRoll](https://github.com/armyzennbeats-sys/lowroll).
 
-- 54 original synthesised bass sounds in 9 categories: Sustain, Pluck, Acid, Reese, Organ, Knock, FM, 5th, Reso
+- 69 original synthesised bass sounds in 9 categories, each researched against its genre (see `docs/SOUNDS.md`)
 - Every sound tagged with the LowRoll styles it suits; filter the browser by genre, star favourites
-- Draggable envelope with decay bend, cutoff, resonance, contour, glide, width, mono, legato
-- Lock settings: keep your shape while flipping through sounds
+- Filters: 12/24 dB, band-pass, high-pass, LADDER (transistor) and DIODE (303-style)
+- 303-style ACCENT on velocity 100+, DRIVE, glide/legato slides, pitch-bend range, mod wheel to filter
+- Low-end safety: locked oscillator phase, MONO LOW crossover, sub-sonic filter, FLOOR fold, -0.3 dBFS clipper
+- Draggable envelope with decay bend; Lock settings keeps your shape while flipping through sounds
 - FX rack: erosion, distortion, delay, reverb, chorus, phaser, in any order
-- Built-in quarter-note sidechain: 8 shapes or draw your own, multiband "bend" so only the lows duck
+- Built-in beat-locked sidechain ("pump"): 8 shapes or draw your own, "bend" so only the lows duck
 - BREAK: one knob for breakdowns (high-pass sweep + sidechain off)
 
 ## Install (Mac)

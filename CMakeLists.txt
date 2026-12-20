@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LowFlow VERSION 1.0.0 LANGUAGES C CXX)
+project(LowFlow VERSION 2.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,7 +43,7 @@ juce_add_plugin(LowFlow
 juce_add_binary_data(LowFlowAssets
     HEADER_NAME BinaryData.h
     NAMESPACE BinaryData
-    SOURCES Resources/wordmark.png Resources/icon.png)
+    SOURCES Resources/wordmark.png Resources/icon.png Resources/fonts/Yellowtail-Regular.ttf)
 
 target_sources(LowFlow PRIVATE
     Source/Presets.cpp
@@ -54,7 +54,7 @@ target_compile_definitions(LowFlow PUBLIC
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0)
+    JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=1)
 
 target_link_libraries(LowFlow
     PRIVATE

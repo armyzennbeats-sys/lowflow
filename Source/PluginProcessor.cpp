@@ -18,6 +18,34 @@ namespace
     }
 }
 
+juce::StringArray LowFlowProcessor::floorNames()
+{
+    return { "Off", "A0", "B0", "C1", "D1", "E1", "F1", "G1" };
+}
+int LowFlowProcessor::floorNote (int choice)
+{
+    static const int n[] = { 0, 21, 23, 24, 26, 28, 29, 31 };
+    return n[juce::jlimit (0, 7, choice)];
+}
+juce::StringArray LowFlowProcessor::bendNames()
+{
+    return { "+/-1 st", "+/-2 st", "+/-3 st", "+/-5 st", "+/-7 st", "+/-12 st", "+/-24 st" };
+}
+float LowFlowProcessor::bendSemis (int choice)
+{
+    static const float st[] = { 1.f, 2.f, 3.f, 5.f, 7.f, 12.f, 24.f };
+    return st[juce::jlimit (0, 6, choice)];
+}
+juce::StringArray LowFlowProcessor::monoLowNames()
+{
+    return { "Off", "60 Hz", "90 Hz", "120 Hz", "160 Hz", "200 Hz", "250 Hz" };
+}
+float LowFlowProcessor::monoLowHz (int choice)
+{
+    static const float f[] = { 0.f, 60.f, 90.f, 120.f, 160.f, 200.f, 250.f };
+    return f[juce::jlimit (0, 6, choice)];
+}
+
 juce::String LowFlowProcessor::fxPrefix (int id)
 {
     static const char* p[] = { "ero", "dist", "dly", "rev", "cho", "pha" };
@@ -64,11 +92,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout LowFlowProcessor::createLayo
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "glide", 1 }, "Glide", NormalisableRange<float> (1.f, 400.f, 0.f, 0.5f), first.glide,
                AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v)) + " ms"; })));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "width", 1 }, "Width", NormalisableRange<float> (0.f, 1.f), first.width, pct()));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "drive", 1 }, "Drive", NormalisableRange<float> (0.f, 1.f), first.drive, pct()));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "accent", 1 }, "Accent", NormalisableRange<float> (0.f, 1.f), first.accent, pct()));
     l.add (std::make_unique<AudioParameterBool>  (ParameterID { "mono", 1 }, "Mono", first.mono));
     l.add (std::make_unique<AudioParameterBool>  (ParameterID { "legato", 1 }, "Legato", first.legato));
     l.add (std::make_unique<AudioParameterBool>  (ParameterID { "lock", 1 }, "Lock settings", false));
     l.add (std::make_unique<AudioParameterFloat> (ParameterID { "volume", 1 }, "Volume", NormalisableRange<float> (-36.f, 6.f), 0.f,
                AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; })));
+
+    // setup: playing feel and low-end safety
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "velsens", 1 }, "Velocity", NormalisableRange<float> (0.f, 1.f), 0.45f, pct()));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "bendrange", 1 }, "Bend range", bendNames(), 1));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "floor", 1 }, "Floor", floorNames(), 0));
+    l.add (std::make_unique<AudioParameterBool>  (ParameterID { "analog", 1 }, "Analog phase", false));
+    l.add (std::make_unique<AudioParameterChoice> (ParameterID { "monolow", 1 }, "Mono low", monoLowNames(), 3));
 
     StringArray shapes;
     for (int i = 0; i <= numScShapes; ++i) shapes.add (scShapeName (i));
@@ -125,6 +162,7 @@ void LowFlowProcessor::applyPresetShape (int index)
     set ("attack", s.attack); set ("decay", s.decay); set ("sustain", s.sustain);
     set ("release", s.release); set ("curve", s.curve); set ("glide", s.glide);
     set ("width", s.width); set ("mono", s.mono ? 1.0f : 0.0f); set ("legato", s.legato ? 1.0f : 0.0f);
+    set ("drive", s.drive); set ("accent", s.accent);
 }
 
 void LowFlowProcessor::timerCallback()
@@ -197,6 +235,9 @@ Controls LowFlowProcessor::readControls() const
     c.attack = get ("attack"); c.decay = get ("decay"); c.sustain = get ("sustain");
     c.release = get ("release"); c.curve = get ("curve"); c.glideMs = get ("glide");
     c.width = get ("width"); c.mono = get ("mono") > 0.5f; c.legato = get ("legato") > 0.5f;
+    c.drive = get ("drive"); c.accent = get ("accent"); c.velSens = get ("velsens");
+    c.floorNote = floorNote ((int) get ("floor")); c.analog = get ("analog") > 0.5f;
+    c.wheel = modWheel;
     return c;
 }
 
@@ -226,6 +267,14 @@ void LowFlowProcessor::prepareToPlay (double sr, int maxBlock)
     breakHp.setType (juce::dsp::StateVariableTPTFilterType::highpass);
     breakHp.setResonance (0.9f);
     scGainSmoothed = 1.0f;
+    subsonic.prepare (spec);
+    subsonic.setType (juce::dsp::StateVariableTPTFilterType::highpass);
+    subsonic.setCutoffFrequency (18.0f);
+    subsonic.setResonance (0.7071f);
+    monoLow.prepare (spec); monoHigh.prepare (spec);
+    monoLow.setType (juce::dsp::LinkwitzRileyFilterType::lowpass);
+    monoHigh.setType (juce::dsp::LinkwitzRileyFilterType::highpass);
+    currentMonoHz = -1.0f;
 }
 
 bool LowFlowProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -241,6 +290,8 @@ void LowFlowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     keyboardState.processNextMidiBuffer (midi, 0, n, true);
 
     auto controls = readControls();
+    bendRange = bendSemis ((int) apvts.getRawParameterValue ("bendrange")->load());
+    controls.pitchBend = bendNorm * bendRange;
     const auto& engine = presets()[(size_t) getPresetIndex()].engine;
     auto* L = buffer.getWritePointer (0);
     auto* R = buffer.getWritePointer (1);
@@ -252,13 +303,20 @@ void LowFlowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
         const auto m = meta.getMessage();
         const int at = juce::jlimit (0, n, meta.samplePosition);
         if (at > pos) { synth.render (L + pos, R + pos, at - pos, engine, controls); pos = at; }
-        if (m.isNoteOn()) synth.noteOn (m.getNoteNumber(), m.getFloatVelocity(), controls);
-        else if (m.isNoteOff()) synth.noteOff (m.getNoteNumber(), controls);
+        if (m.isNoteOn()) synth.noteOn (m.getNoteNumber(), m.getFloatVelocity(), engine, controls);
+        else if (m.isNoteOff()) synth.noteOff (m.getNoteNumber(), engine, controls);
         else if (m.isAllNotesOff() || m.isAllSoundOff()) synth.allNotesOff();
-        else if (m.isPitchWheel()) controls.pitchBend = (float) (m.getPitchWheelValue() - 8192) / 8192.0f * 2.0f;
+        else if (m.isPitchWheel())
+        {
+            bendNorm = (float) (m.getPitchWheelValue() - 8192) / 8192.0f;
+            controls.pitchBend = bendNorm * bendRange;
+        }
+        else if (m.isControllerOfType (1)) { modWheel = (float) m.getControllerValue() / 127.0f; controls.wheel = modWheel; }
     }
     if (pos < n) synth.render (L + pos, R + pos, n - pos, engine, controls);
     midi.clear();
+    soundingNote = synth.soundingNote();
+    if (synth.accentNow()) accentFlash = 1.0f;
 
     // --- where are we in the bar?
     double bpm = 124.0, ppq = 0.0;
@@ -330,15 +388,50 @@ void LowFlowProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     scPhase = (float) ((ppq - shift) - std::floor (ppq - shift));
     scGainNow = scGainSmoothed;
 
-    // --- width (mid/side) and volume
+    // --- output: sub-sonic clean-up, mono below the crossover, width above it, volume, safety clip
+    {
+        juce::dsp::AudioBlock<float> block (buffer);
+        subsonic.process (juce::dsp::ProcessContextReplacing<float> (block));
+    }
     const float width = apvts.getRawParameterValue ("width")->load() * 2.0f;
     const float vol = juce::Decibels::decibelsToGain (apvts.getRawParameterValue ("volume")->load());
+    const float monoHz = monoLowHz ((int) apvts.getRawParameterValue ("monolow")->load());
+    if (monoHz > 0.0f && std::abs (monoHz - currentMonoHz) > 0.5f)
+    {
+        monoLow.setCutoffFrequency (monoHz);
+        monoHigh.setCutoffFrequency (monoHz);
+        currentMonoHz = monoHz;
+    }
+    float peak = 0.0f;
     for (int i = 0; i < n; ++i)
     {
-        const float m = 0.5f * (L[i] + R[i]), s = 0.5f * (L[i] - R[i]) * width;
-        L[i] = juce::jlimit (-2.0f, 2.0f, (m + s) * vol);
-        R[i] = juce::jlimit (-2.0f, 2.0f, (m - s) * vol);
+        float l = L[i], r = R[i], lowMono = 0.0f;
+        if (monoHz > 0.0f)
+        {
+            const float lowL = monoLow.processSample (0, l), lowR = monoLow.processSample (1, r);
+            l = monoHigh.processSample (0, l);
+            r = monoHigh.processSample (1, r);
+            lowMono = 0.5f * (lowL + lowR);
+        }
+        const float m = 0.5f * (l + r), s = 0.5f * (l - r) * width;
+        L[i] = safetyClip ((lowMono + m + s) * vol);
+        R[i] = safetyClip ((lowMono + m - s) * vol);
+        peak = std::max (peak, std::max (std::abs (L[i]), std::abs (R[i])));
+        scopeBuf[(size_t) scopeWrite].store (0.5f * (L[i] + R[i]), std::memory_order_relaxed);
+        scopeWrite = (scopeWrite + 1) % scopeSize;
     }
+    scopePos.store (scopeWrite, std::memory_order_relaxed);
+    outPeak.store (std::max (peak, outPeak.load() * 0.92f));
+}
+
+float LowFlowProcessor::safetyClip (float x)
+{
+    // transparent up to -3 dBFS, then a soft knee that never passes -0.3 dBFS
+    constexpr float knee = 0.708f, ceiling = 0.966f;
+    const float a = std::abs (x);
+    if (a <= knee) return x;
+    const float over = (a - knee) / (ceiling - knee);
+    return std::copysign (knee + (ceiling - knee) * std::tanh (over), x);
 }
 
 //==============================================================================
@@ -350,6 +443,8 @@ void LowFlowProcessor::getStateInformation (juce::MemoryBlock& destData)
     for (auto v : getScCustom()) pts.add (juce::String (v, 3));
     state.setProperty ("fxOrder", order.joinIntoString (","), nullptr);
     state.setProperty ("scCustom", pts.joinIntoString (","), nullptr);
+    state.setProperty ("presetName", juce::String (presets()[(size_t) getPresetIndex()].name), nullptr);
+    state.setProperty ("lfVersion", 2, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -381,10 +476,45 @@ void LowFlowProcessor::setStateInformation (const void* data, int sizeInBytes)
             for (int i = 0; i < 16; ++i) c[(size_t) i] = pts[i].getFloatValue();
             setScCustom (c);
         }
+        // find the sound by name (v1 projects stored only an index into the old 54-sound list)
+        juce::String name = tree.getProperty ("presetName").toString();
+        if (name.isEmpty() && tree.hasProperty ("lfVersion") == false)
+        {
+            for (auto child : tree)
+                if (child.getProperty ("id").toString() == "preset")
+                    name = v1SoundName ((int) child.getProperty ("value"));
+        }
         apvts.replaceState (tree);
+        if (name.isNotEmpty())
+        {
+            const auto& all = presets();
+            for (int i = 0; i < (int) all.size(); ++i)
+                if (name == juce::String (all[(size_t) i].name))
+                {
+                    if (auto* p = apvts.getParameter ("preset"))
+                        p->setValueNotifyingHost (p->convertTo0to1 ((float) i));
+                    break;
+                }
+        }
         // the saved knobs win over the preset's starting shape when a project is reopened
         lastPresetSeen = getPresetIndex();
     }
+}
+
+juce::String LowFlowProcessor::v1SoundName (int index)
+{
+    // LOWFLOW 1.x sound order, mapped to the 2.0 names (renamed sounds point at their successors)
+    static const char* v1[] = {
+        "Deep Floor", "Velvet Sub", "Juno Floor", "808 Boom", "Miami Boom", "Dub Pressure",
+        "Rubber Pluck", "Tight Bounce", "Wooden Thump", "Juno Pluck", "Muted Finger", "Click Track",
+        "Squelch Line", "Square Acid", "Rubber Acid", "Screamer", "Low Acid", "Melted Acid",
+        "Classic Reese", "Wide Reese", "Pedal Reese", "Sub Reese", "Square Reese", "Plucked Reese",
+        "Garage Organ", "Organ Stab", "Hollow Organ", "Church Low", "Click Organ", "Soft Drawbar",
+        "Log Knock", "Deep Log", "Knock Knock", "Tom Bass", "Body Hit", "Electro Knock",
+        "Glass Bass", "FM Growl", "Bell Low", "Digital Pluck", "Rubber FM", "Steel Wire",
+        "Power Fifth", "Fifth Pluck", "Organ Fifth", "Dark Fifth", "Octave Fifth", "Detuned Fifth",
+        "Reso Sweep", "Wah Bass", "Ring Low", "Talkbox Lo", "Laser Pluck", "Bubble Reso" };
+    return index >= 0 && index < (int) (sizeof (v1) / sizeof (v1[0])) ? juce::String (v1[index]) : juce::String();
 }
 
 juce::AudioProcessorEditor* LowFlowProcessor::createEditor()

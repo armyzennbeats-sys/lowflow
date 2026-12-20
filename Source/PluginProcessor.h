@@ -54,11 +54,26 @@ public:
 
     std::atomic<float> scPhase { 0.0f };    // for the UI playhead
     std::atomic<float> scGainNow { 1.0f };
+    std::atomic<float> outPeak { 0.0f };     // output peak, decaying (for the gauge)
+    std::atomic<int>   soundingNote { -1 };
+    std::atomic<float> accentFlash { 0.0f }; // set on accented notes; the UI fades it
+    static constexpr int scopeSize = 2048;
+    std::array<std::atomic<float>, scopeSize> scopeBuf {};
+    std::atomic<int> scopePos { 0 };
 
     static juce::String fxPrefix (int id);
+    static juce::StringArray floorNames();
+    static int floorNote (int choice);
+    static juce::StringArray monoLowNames();
+    static juce::StringArray bendNames();
+    static float bendSemis (int choice);
+    static float monoLowHz (int choice);
+    static juce::String v1SoundName (int index);
+    static float safetyClip (float x);
+
+    juce::AudioProcessorEditor* createEditor() override;
 
 private:
-    juce::AudioProcessorEditor* createEditor() override;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void timerCallback() override;
     void applyPresetShape (int index);
@@ -75,7 +90,11 @@ private:
     lowflow::ChorusFx chorus;
     lowflow::PhaserFx phaser;
     juce::dsp::LinkwitzRileyFilter<float> bendLow, bendHigh;
-    juce::dsp::StateVariableTPTFilter<float> breakHp;
+    juce::dsp::StateVariableTPTFilter<float> breakHp, subsonic;
+    juce::dsp::LinkwitzRileyFilter<float> monoLow, monoHigh;
+    float currentMonoHz = -1.0f;
+    float modWheel = 0.0f, bendNorm = 0.0f, bendRange = 2.0f;
+    int scopeWrite = 0;
 
     std::array<std::atomic<int>, lowflow::NumFx> fxOrder;
     std::array<std::atomic<float>, 16> scCustom;

@@ -1,27 +1,30 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
 
-using namespace brand;
 using namespace lowflow;
 
 namespace
 {
-    constexpr int W = 980, H = 640;
-
     void setParam (juce::AudioProcessorValueTreeState& s, const char* id, float v)
     {
         if (auto* p = s.getParameter (id))
             p->setValueNotifyingHost (p->convertTo0to1 (v));
     }
 
-    juce::String genreList (uint32_t mask)
+    juce::String genreList (uint32_t mask, int maxShown = 3)
     {
         juce::StringArray g;
         const auto& names = genreNames();
         for (size_t i = 0; i < names.size(); ++i)
             if (mask & (1u << i)) g.add (juce::String (names[i]).toUpperCase());
-        if (g.size() > 3) { g.removeRange (3, g.size()); g.add ("+"); }
+        if (g.size() > maxShown) { g.removeRange (maxShown, g.size()); g.add ("+"); }
         return g.joinIntoString (" / ");
+    }
+
+    juce::String noteName (int n)
+    {
+        static const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        return n < 0 ? juce::String() : juce::String (names[n % 12]) + juce::String (n / 12 - 1);
     }
 }
 
@@ -112,9 +115,14 @@ void EnvelopeGraph::mouseDrag (const juce::MouseEvent& e)
 
 void EnvelopeGraph::paint (juce::Graphics& g)
 {
+    using namespace lf;
+    auto bg = getLocalBounds().toFloat();
+    g.setColour (juce::Colour (0xff0b0b0d));
+    g.fillRoundedRectangle (bg, 8.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.drawRoundedRectangle (bg.reduced (0.5f), 8.0f, 1.0f);
     const auto r = plot();
-    // grid
-    g.setColour (juce::Colour (0xff232429));
+    g.setColour (juce::Colour (0xff1e1f23));
     for (int i = 1; i < 4; ++i)
         g.drawHorizontalLine ((int) (r.getY() + r.getHeight() * (float) i / 4.0f), r.getX(), r.getRight());
     const auto p = points();
@@ -139,7 +147,7 @@ void EnvelopeGraph::paint (juce::Graphics& g)
     juce::Path fill (env);
     fill.lineTo (p.releaseEnd.x, r.getBottom());
     fill.closeSubPath();
-    g.setGradientFill (juce::ColourGradient (ember.withAlpha (0.28f), 0, r.getY(), ember.withAlpha (0.02f), 0, r.getBottom(), false));
+    g.setGradientFill (juce::ColourGradient (ember.withAlpha (0.26f), 0, r.getY(), ember.withAlpha (0.02f), 0, r.getBottom(), false));
     g.fillPath (fill);
     g.setColour (ember.withAlpha (0.25f));
     g.strokePath (env, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
@@ -149,9 +157,9 @@ void EnvelopeGraph::paint (juce::Graphics& g)
     auto handle = [&] (juce::Point<float> c, Handle h, bool small)
     {
         const float rad = (hover == h || dragging == h) ? 7.0f : (small ? 4.5f : 5.5f);
-        g.setGradientFill (chromeGradient ({ c.x - rad, c.y - rad, rad * 2, rad * 2 }));
+        g.setGradientFill (chrome ({ c.x - rad, c.y - rad, rad * 2, rad * 2 }));
         g.fillEllipse (c.x - rad, c.y - rad, rad * 2, rad * 2);
-        g.setColour (bg);
+        g.setColour (black);
         g.fillEllipse (c.x - rad * 0.45f, c.y - rad * 0.45f, rad * 0.9f, rad * 0.9f);
     };
     handle (p.peak, AttackH, false);
@@ -161,26 +169,30 @@ void EnvelopeGraph::paint (juce::Graphics& g)
 
     g.setFont (mono (9.0f, false, 0.2f));
     g.setColour (faint);
-    g.drawText ("A", (int) p.peak.x - 10, (int) r.getBottom() + 2, 20, 12, juce::Justification::centred);
-    g.drawText ("D/S", (int) p.decayEnd.x - 14, (int) r.getBottom() + 2, 28, 12, juce::Justification::centred);
-    g.drawText ("R", (int) p.releaseEnd.x - 10, (int) r.getBottom() + 2, 20, 12, juce::Justification::centred);
+    g.drawText ("A", (int) p.peak.x - 10, (int) r.getBottom() + 1, 20, 12, juce::Justification::centred);
+    g.drawText ("D/S", (int) p.decayEnd.x - 14, (int) r.getBottom() + 1, 28, 12, juce::Justification::centred);
+    g.drawText ("R", (int) p.releaseEnd.x - 10, (int) r.getBottom() + 1, 20, 12, juce::Justification::centred);
 }
 
 //==============================================================================
 // Sidechain view
 void SidechainView::paint (juce::Graphics& g)
 {
+    using namespace lf;
     auto r = getLocalBounds().toFloat();
-    g.setColour (bg.withAlpha (0.6f));
-    g.fillRoundedRectangle (r, 6.0f);
-    r = r.reduced (8.0f, 8.0f);
+    g.setColour (juce::Colour (0xff0b0b0d));
+    g.fillRoundedRectangle (r, 8.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.drawRoundedRectangle (r.reduced (0.5f), 8.0f, 1.0f);
+    r = r.reduced (10.0f, 10.0f);
     const int shape = (int) proc.apvts.getRawParameterValue ("sc_shape")->load();
     const float depth = proc.apvts.getRawParameterValue ("sc_depth")->load();
+    const bool on = proc.apvts.getRawParameterValue ("sc_on")->load() > 0.5f;
     const auto custom = proc.getScCustom();
 
     for (int i = 1; i < 4; ++i)
     {
-        g.setColour (juce::Colour (0xff26272c));
+        g.setColour (juce::Colour (0xff1e1f23));
         g.drawVerticalLine ((int) (r.getX() + r.getWidth() * (float) i / 4.0f), r.getY(), r.getBottom());
     }
     juce::Path curve;
@@ -195,9 +207,10 @@ void SidechainView::paint (juce::Graphics& g)
     fill.lineTo (r.getRight(), r.getBottom());
     fill.lineTo (r.getX(), r.getBottom());
     fill.closeSubPath();
-    g.setColour (ember.withAlpha (0.18f));
+    const auto col = on ? ember : dim;
+    g.setColour (col.withAlpha (0.16f));
     g.fillPath (fill);
-    g.setColour (ember);
+    g.setColour (col);
     g.strokePath (curve, juce::PathStrokeType (2.0f));
 
     if (shape == numScShapes)
@@ -210,13 +223,13 @@ void SidechainView::paint (juce::Graphics& g)
         }
 
     const float x = r.getX() + proc.scPhase.load() * r.getWidth();
-    g.setColour (text.withAlpha (0.7f));
+    g.setColour (text.withAlpha (0.6f));
     g.fillRect (x, r.getY(), 1.5f, r.getHeight());
 }
 
 void SidechainView::drawAt (const juce::MouseEvent& e)
 {
-    auto r = getLocalBounds().toFloat().reduced (8.0f, 8.0f);
+    auto r = getLocalBounds().toFloat().reduced (10.0f, 10.0f);
     auto pts = proc.getScCustom();
     const int shape = (int) proc.apvts.getRawParameterValue ("sc_shape")->load();
     if (shape != numScShapes)
@@ -234,12 +247,489 @@ void SidechainView::drawAt (const juce::MouseEvent& e)
 }
 
 //==============================================================================
+// Sound plate
+void SoundPlate::paint (juce::Graphics& g)
+{
+    using namespace lf;
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.55f));
+    g.fillRoundedRectangle (r.translated (0, 4), 12);
+    juce::ColourGradient face (juce::Colour (0xff17171a), r.getX(), r.getY(), juce::Colour (0xff0a0a0b), r.getX(), r.getBottom(), false);
+    g.setGradientFill (face);
+    g.fillRoundedRectangle (r, 12);
+
+    // live waveform, triggered on a rising zero crossing
+    {
+        const int n = LowFlowProcessor::scopeSize, end = proc.scopePos.load();
+        std::vector<float> buf ((size_t) n);
+        for (int i = 0; i < n; ++i) buf[(size_t) i] = proc.scopeBuf[(size_t) ((end + i) % n)].load (std::memory_order_relaxed);
+        const int show = 900;
+        int start = n - show - 1;
+        for (int i = n - show - 2; i > n / 4; --i)
+            if (buf[(size_t) i - 1] <= 0.0f && buf[(size_t) i] > 0.0f) { start = i; break; }
+        float peak = 0.02f;
+        for (int i = start; i < start + show; ++i) peak = std::max (peak, std::abs (buf[(size_t) i]));
+        auto area = r.reduced (16.0f, 12.0f);
+        juce::Path wave;
+        for (int i = 0; i < show; i += 2)
+        {
+            const float x = area.getX() + area.getWidth() * (float) i / (float) show;
+            const float y = area.getCentreY() - buf[(size_t) (start + i)] / peak * area.getHeight() * 0.42f;
+            i == 0 ? wave.startNewSubPath (x, y) : wave.lineTo (x, y);
+        }
+        const float alpha = juce::jlimit (0.0f, 1.0f, proc.outPeak.load() * 6.0f);
+        g.setColour (ember.withAlpha (0.10f * alpha));
+        g.strokePath (wave, juce::PathStrokeType (5.0f));
+        g.setColour (ember.withAlpha (0.38f * alpha));
+        g.strokePath (wave, juce::PathStrokeType (1.4f));
+    }
+
+    drawChromeFrame (g, r, 12, 2.0f);
+    g.setColour (cream.withAlpha (0.08f));
+    g.drawRoundedRectangle (r.reduced (6.0f), 8, 0.8f);
+
+    const int idx = proc.getPresetIndex();
+    const auto& p = presets()[(size_t) idx];
+    g.setColour (dim);
+    g.setFont (mono (9.5f, false, 0.3f));
+    g.drawText (juce::String::formatted ("%02d", idx + 1) + "  " + juce::String (categoryNames()[(size_t) p.category]).toUpperCase(),
+                r.reduced (16, 8).toNearestInt(), juce::Justification::topLeft);
+    g.setColour (text);
+    g.setFont (sans (25.0f, true));
+    g.drawText (juce::String (p.name), r.withTrimmedTop (8).withTrimmedBottom (14).toNearestInt(), juce::Justification::centred);
+    g.setColour (dim);
+    g.setFont (mono (9.0f, false, 0.16f));
+    g.drawText (genreList (p.genres), r.reduced (16, 8).toNearestInt(), juce::Justification::centredBottom);
+
+    const bool fav = proc.isFavourite (idx);
+    g.setColour (fav ? ember : faint);
+    g.setFont (juce::Font (juce::FontOptions (17.0f)));
+    g.drawText (fav ? juce::String::fromUTF8 ("\xe2\x98\x85") : juce::String::fromUTF8 ("\xe2\x98\x86"), starArea().toNearestInt(), juce::Justification::centred);
+}
+
+void SoundPlate::mouseUp (const juce::MouseEvent& e)
+{
+    if (starArea().expanded (4).contains (e.position)) { proc.toggleFavourite (proc.getPresetIndex()); repaint(); return; }
+    if (browse) browse();
+}
+
+//==============================================================================
+// Canvas: everything at the 1200 x 800 design size; the editor scales it
+class LowFlowCanvas : public juce::Component, private juce::Timer
+{
+public:
+    LowFlowCanvas (LowFlowProcessor& p, LowFlowEditor& e)
+        : proc (p), editor (e), envelope (p), scView (p),
+          plate (p, [this] { toggleBrowser(); }),
+          keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
+    {
+        paint_ = lf::makePaint (LowFlowEditor::designW, LowFlowEditor::designH);
+        wordmark = juce::ImageCache::getFromMemory (BinaryData::wordmark_png, BinaryData::wordmark_pngSize);
+        icon     = juce::ImageCache::getFromMemory (BinaryData::icon_png, BinaryData::icon_pngSize);
+
+        // header
+        addAndMakeVisible (plate);
+        plate.setBounds (446, 18, 392, 82);
+        plate.setTooltip ("Click to browse the sounds. The star saves a favourite.");
+        plate.setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        prevButton.onClick = [this] { proc.setPresetIndex (proc.getPresetIndex() - 1); };
+        nextButton.onClick = [this] { proc.setPresetIndex (proc.getPresetIndex() + 1); };
+        prevButton.setBounds (404, 38, 36, 42);
+        nextButton.setBounds (844, 38, 36, 42);
+        browseButton.getProperties().set ("candy", true);
+        browseButton.onClick = [this] { toggleBrowser(); };
+        browseButton.setBounds (896, 18, 134, 40);
+        for (auto* t : { &mainTab, &fxTab }) { t->setClickingTogglesState (true); t->setRadioGroupId (5); }
+        mainTab.setToggleState (true, juce::dontSendNotification);
+        mainTab.onClick = [this] { showPage (0); };
+        fxTab.onClick = [this] { showPage (1); };
+        mainTab.setBounds (896, 64, 66, 34);
+        fxTab.setBounds (966, 64, 64, 34);
+        for (auto* b : { &prevButton, &nextButton, &browseButton, &mainTab, &fxTab })
+            addAndMakeVisible (b);
+
+        // envelope
+        addAndMakeVisible (envelope);
+        envelope.setBounds (40, 152, 608, 188);
+        label (envReadout, "", { 40, 346, 608, 18 }, juce::Justification::centredLeft);
+
+        // pump (sidechain)
+        addAndMakeVisible (scView);
+        scView.setBounds (696, 152, 300, 136);
+        scView.setTooltip ("One beat of the sidechain. Drag on it to draw your own shape.");
+        for (auto* t : { &scOn, &scBend }) addAndMakeVisible (t);
+        scOnA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "sc_on", scOn);
+        scBendA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "sc_bend", scBend);
+        scOn.setBounds (936, 130, 100, 24);
+        scBend.setBounds (1050, 130, 110, 24);
+        scOn.setTooltip ("Built-in sidechain, locked to the beat");
+        scBend.setTooltip ("Duck only the low end; the top rings through");
+        for (int i = 0; i <= numScShapes; ++i)
+        {
+            auto* b = shapeButtons.add (new juce::TextButton (i < numScShapes ? juce::String (i + 1) : juce::String ("DRAW")));
+            b->setClickingTogglesState (true);
+            b->setRadioGroupId (9);
+            b->setTooltip (scShapeName (i));
+            b->onClick = [this, i] { setParam (proc.apvts, "sc_shape", (float) i); };
+            addAndMakeVisible (b);
+            const int bw = 44;
+            b->setBounds (696 + i * (bw + 4), 326, i == numScShapes ? 72 : bw, 32);
+        }
+        label (scName, "", { 696, 296, 470, 18 }, juce::Justification::centredLeft);
+        knob (scDepth, "sc_depth", "DEPTH", { 1072, 150, 92, 84 }, false);
+        knob (scShift, "sc_shift", "SHIFT", { 1072, 236, 92, 84 }, true);
+
+        // shape
+        const char* ids[]   = { "cutoff", "reso", "contour", "drive", "accent", "glide", "width", "volume" };
+        const char* names[] = { "CUTOFF", "RESO", "CONTOUR", "DRIVE", "ACCENT", "GLIDE", "WIDTH", "VOLUME" };
+        const char* tips[]  = { "Filter cutoff", "Filter resonance", "How far the filter envelope opens the filter",
+                                "Saturation before the filter, added to the sound's own drive",
+                                "303-style accent: notes at velocity 100 or more get a shorter, brighter filter snap and a level lift",
+                                "Glide time between overlapping notes", "Stereo width above the mono-low crossover", "Output level" };
+        for (int i = 0; i < 8; ++i)
+        {
+            knob (shapeKnobs[(size_t) i], ids[i], names[i], { 40 + i * 106, 428, 100, 100 }, i >= 5);
+            shapeKnobs[(size_t) i].slider.setTooltip (tips[i]);
+        }
+        knob (brk, "break", "", { 960, 430, 164, 140 }, false);
+        brk.slider.setTooltip ("Breakdown: sweeps a high-pass up and fades the sidechain out");
+
+        // switch box + setup
+        for (auto* t : { &monoBtn, &legatoBtn, &lockBtn, &analogBtn }) addAndMakeVisible (t);
+        monoA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "mono", monoBtn);
+        legatoA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "legato", legatoBtn);
+        lockA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "lock", lockBtn);
+        analogA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "analog", analogBtn);
+        monoBtn.setTooltip ("One note at a time; overlapping notes glide");
+        legatoBtn.setTooltip ("Overlapping notes slide without retriggering the envelopes, like a 303 slide");
+        lockBtn.setTooltip ("Keep your knobs when you change sounds");
+        analogBtn.setTooltip ("Off: every note starts its oscillators at the same point, so the low end hits the same every time. On: free-running, like an analog synth");
+        int x = 52;
+        for (auto* t : { &monoBtn, &legatoBtn, &lockBtn, &analogBtn }) { t->setBounds (x, 622, 128, 28); x += 134; }
+        combo (floorBox, floorA, "floor", "FLOOR", { 620, 622, 104, 30 }, "Fold notes below this pitch up an octave, so the bass never drops out of the system's range");
+        combo (monoLowBox, monoLowA, "monolow", "MONO LOW", { 738, 622, 108, 30 }, "Everything below this frequency is mono, so the sub stays solid on any system");
+        combo (bendBox, bendA, "bendrange", "BEND", { 860, 622, 96, 30 }, "Pitch-bend range");
+        knob (velKnob, "velsens", "VELOCITY", { 1060, 604, 104, 58 }, true);
+        velKnob.slider.setTooltip ("How much velocity changes the level");
+        velKnob.slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        velKnob.label.setBounds (972, 626, 92, 16);
+        velKnob.label.setJustificationType (juce::Justification::centredRight);
+
+        // fx
+        const auto order = proc.getFxOrder();
+        for (int slot = 0; slot < NumFx; ++slot)
+        {
+            auto* c = cards.add (new FxCard (*this, proc, order[(size_t) slot]));
+            c->slot = slot;
+            addChildComponent (c);
+        }
+
+        // keyboard
+        keyboard.setAvailableRange (24, 84);
+        keyboard.setOctaveForMiddleC (4);
+        keyboard.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffd8d9dd));
+        keyboard.setColour (juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour (0xff141416));
+        keyboard.setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour (0xff7c7f88));
+        keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, lf::ember);
+        keyboard.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, lf::ember.withAlpha (0.3f));
+        keyboard.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
+        keyboard.setColour (juce::MidiKeyboardComponent::upDownButtonBackgroundColourId, lf::panel);
+        keyboard.setColour (juce::MidiKeyboardComponent::upDownButtonArrowColourId, lf::ember);
+        keyboard.setWantsKeyboardFocus (false);
+        keyboard.setBounds (30, 680, 1140, 84);
+        keyboard.setKeyWidth (1140.0f / 36.0f);
+        addAndMakeVisible (keyboard);
+
+        sizeButton.getProperties().set ("flat", true);
+        sizeButton.setBounds (1096, 770, 80, 26);
+        sizeButton.setTooltip ("Window size");
+        sizeButton.onClick = [this]
+        {
+            juce::PopupMenu m;
+            for (int s : { 70, 80, 100, 120 }) m.addItem (s, juce::String (s) + "%", true, std::abs (editor.getUiScale() * 100.0f - (float) s) < 1.0f);
+            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&sizeButton), [this] (int r) { if (r > 0) editor.setUiScale ((float) r / 100.0f); });
+        };
+        addAndMakeVisible (sizeButton);
+
+        showPage (0);
+        startTimerHz (30);
+    }
+
+    ~LowFlowCanvas() override { stopTimer(); }
+
+    // FX card reordering
+    juce::Rectangle<int> fxArea() const { return { 24, 142, 1152, 520 }; }
+    int cardWidth() const { return (fxArea().getWidth() - gap * (NumFx - 1)) / NumFx; }
+    void layoutCards (FxCard* except = nullptr)
+    {
+        const auto a = fxArea();
+        for (auto* c : cards)
+            if (c != except)
+                c->setBounds (a.getX() + c->slot * (cardWidth() + gap), a.getY(), cardWidth(), a.getHeight());
+        repaint();
+    }
+    void cardDragged (FxCard& card)
+    {
+        const auto a = fxArea();
+        const int target = juce::jlimit (0, NumFx - 1, (card.getBounds().getCentreX() - a.getX()) / (cardWidth() + gap));
+        if (target == card.slot) return;
+        for (auto* c : cards)
+        {
+            if (c == &card) continue;
+            if (card.slot < target && c->slot > card.slot && c->slot <= target) --c->slot;
+            else if (card.slot > target && c->slot >= target && c->slot < card.slot) ++c->slot;
+        }
+        card.slot = target;
+        std::array<int, NumFx> order {};
+        for (auto* c : cards) order[(size_t) c->slot] = c->fxId;
+        proc.setFxOrder (order);
+        layoutCards (&card);
+        for (auto* c : cards) c->repaint();
+    }
+    void cardDropped (FxCard&) { layoutCards(); }
+
+    void paint (juce::Graphics& g) override
+    {
+        using namespace lf;
+        g.drawImageAt (paint_, 0, 0);
+
+        // logo, wordmark, tagline
+        g.drawImage (icon, juce::Rectangle<float> (24.0f, 22.0f, 62.0f, 62.0f), juce::RectanglePlacement::centred);
+        const float wmH = 34.0f, wmW = wmH * (float) wordmark.getWidth() / (float) juce::jmax (1, wordmark.getHeight());
+        g.drawImage (wordmark, juce::Rectangle<float> (98.0f, 26.0f, wmW, wmH), juce::RectanglePlacement::centred);
+        g.setColour (ember);
+        g.setFont (script (21.0f));
+        g.drawText ("low & slow synth bass", 104, 62, 300, 28, juce::Justification::centredLeft);
+        drawFlourish (g, { 582.0f, 104.0f, 120.0f, 9.0f }, 0.45f);
+
+        // pressure gauge
+        const float pk = proc.outPeak.load();
+        drawGauge (g, { 1066.0f, 10.0f, 98.0f, 98.0f }, pk > 1.0e-5f ? juce::Decibels::gainToDecibels (pk) : -60.0f, accentGlow);
+
+        if (page == 0)
+        {
+            drawPanel (g, { 24, 118, 640, 262 }, "Envelope", "DRAG THE HANDLES");
+            drawPanel (g, { 680, 118, 496, 262 }, "Pump", "SIDECHAIN");
+            drawPanel (g, { 24, 392, 870, 196 }, "Shape");
+            drawPanel (g, { 908, 392, 268, 196 }, "Break", "BREAKDOWN");
+            drawPiston (g, { 1012.0f, 150.0f, 44.0f, 142.0f }, proc.scGainNow.load());
+            {
+                const auto& e = presets()[(size_t) proc.getPresetIndex()].engine;
+                static const char* filt[] = { "12 dB LOW-PASS", "24 dB LOW-PASS", "BAND-PASS", "HIGH-PASS", "LADDER (TRANSISTOR)", "DIODE (303-STYLE)" };
+                static const char* wav[]  = { "-", "SINE", "TRIANGLE", "SAW", "SQUARE", "PULSE", "ORGAN" };
+                juce::String src = e.osc1 == Sine && e.fmRatio > 0 ? juce::String ("FM ") + juce::String (e.fmRatio, 2).trimCharactersAtEnd ("0").trimCharactersAtEnd (".") + ":1"
+                                                                    : juce::String (wav[juce::jlimit (0, 6, e.osc1)]);
+                if (e.unison > 1) src << " x" << e.unison;
+                if (e.osc2 != Off) src << " + " << wav[juce::jlimit (0, 6, e.osc2)];
+                if (e.sub > 0.0f) src << " + SUB";
+                g.setColour (faint);
+                g.fillRect (48.0f, 548.0f, 822.0f, 1.0f);
+                g.setFont (mono (9.5f, false, 0.2f));
+                g.setColour (dim);
+                g.drawText ("SOURCE  " + src + "      FILTER  " + filt[juce::jlimit (0, 5, e.filterType)]
+                                + "      VELOCITY 100+ = ACCENT", 48, 554, 822, 18, juce::Justification::centredLeft);
+            }
+            g.setColour (dim);
+            g.setFont (mono (9.0f, true, 0.3f));
+            g.drawText ("PUMP", 1006, 296, 56, 12, juce::Justification::centred);
+
+            // the switch box: a chrome-edged plate under the toggles
+            auto box = juce::Rectangle<float> (24, 602, 1152, 64);
+            g.setColour (juce::Colours::black.withAlpha (0.5f));
+            g.fillRoundedRectangle (box.translated (0, 4), 10);
+            juce::ColourGradient plateFill (juce::Colour (0xff1b1c20), box.getX(), box.getY(), juce::Colour (0xff0e0e10), box.getX(), box.getBottom(), false);
+            g.setGradientFill (plateFill);
+            g.fillRoundedRectangle (box, 10);
+            drawChromeFrame (g, box, 10, 1.6f);
+            for (auto pt : { juce::Point<float> (36, 614), juce::Point<float> (36, 654), juce::Point<float> (1164, 614), juce::Point<float> (1164, 654),
+                             juce::Point<float> (596, 614), juce::Point<float> (596, 654) })
+            {
+                g.setGradientFill (chrome ({ pt.x - 3, pt.y - 3, 6, 6 }));
+                g.fillEllipse (pt.x - 3, pt.y - 3, 6, 6);
+            }
+            g.setColour (ember.withAlpha (0.3f));
+            g.fillRect (596.0f, 622.0f, 1.0f, 28.0f);
+            g.setColour (dim);
+            g.setFont (mono (8.5f, true, 0.3f));
+            g.drawText ("FLOOR", 620, 606, 104, 14, juce::Justification::centredLeft);
+            g.drawText ("MONO LOW", 738, 606, 108, 14, juce::Justification::centredLeft);
+            g.drawText ("BEND", 860, 606, 96, 14, juce::Justification::centredLeft);
+        }
+        else
+        {
+            g.setColour (text);
+            g.setFont (mono (12.0f, true, 0.28f));
+            g.drawText ("FX RACK", 30, 116, 200, 20, juce::Justification::centredLeft);
+            g.setColour (dim);
+            g.setFont (mono (9.5f, false, 0.2f));
+            g.drawText ("THE SIGNAL RUNS DOWN THE LINES, LEFT TO RIGHT. DRAG A CARD BY ITS TOP TO REORDER.", 136, 116, 760, 20, juce::Justification::centredLeft);
+        }
+
+        // footer
+        const auto& p = presets()[(size_t) proc.getPresetIndex()];
+        g.setColour (faint);
+        g.setFont (mono (9.5f, false, 0.2f));
+        g.drawText ("LF / 2.0", 30, 772, 80, 22, juce::Justification::centredLeft);
+        g.setColour (dim);
+        g.setFont (mono (10.0f, false, 0.06f));
+        const int n = proc.soundingNote.load();
+        g.drawText ((n >= 0 ? noteName (n) + "   " : juce::String()) + juce::String (p.note), 104, 772, 980, 22, juce::Justification::centredLeft);
+    }
+
+    void paintOverChildren (juce::Graphics& g) override
+    {
+        if (page != 1 || browser != nullptr) return;
+        // braided lines between the effects, in signal order
+        std::array<FxCard*, NumFx> bySlot {};
+        for (auto* c : cards) bySlot[(size_t) juce::jlimit (0, NumFx - 1, c->slot)] = c;
+        for (int i = 0; i + 1 < NumFx; ++i)
+        {
+            auto* a = bySlot[(size_t) i];
+            auto* b = bySlot[(size_t) i + 1];
+            if (a == nullptr || b == nullptr) continue;
+            const float y = (float) fxArea().getY() + 34.0f;
+            lf::drawHose (g, { (float) a->getRight() - 4.0f, y }, { (float) b->getX() + 4.0f, y }, 7.0f, a->isOn() || b->isOn());
+        }
+    }
+
+private:
+    struct Knob
+    {
+        juce::Slider slider;
+        juce::Label label;
+        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
+    };
+
+    void label (juce::Label& l, const juce::String& t, juce::Rectangle<int> b, juce::Justification j)
+    {
+        l.setText (t, juce::dontSendNotification);
+        l.setFont (lf::mono (10.0f, false, 0.14f));
+        l.setColour (juce::Label::textColourId, lf::dim);
+        l.setJustificationType (j);
+        l.setBounds (b);
+        addAndMakeVisible (l);
+    }
+
+    void knob (Knob& k, const juce::String& id, const juce::String& name, juce::Rectangle<int> b, bool chromeAccent)
+    {
+        k.slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 90, 16);
+        k.slider.getProperties().set ("chrome", chromeAccent);
+        addAndMakeVisible (k.slider);
+        k.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, k.slider);
+        k.label.setText (name, juce::dontSendNotification);
+        k.label.setFont (lf::mono (10.5f, true, 0.22f));
+        k.label.setColour (juce::Label::textColourId, lf::text);
+        k.label.setJustificationType (juce::Justification::centred);
+        addAndMakeVisible (k.label);
+        k.label.setBounds (b.removeFromTop (16));
+        k.slider.setBounds (b);
+    }
+
+    void combo (juce::ComboBox& box, std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>& att,
+                const juce::String& id, const juce::String&, juce::Rectangle<int> b, const juce::String& tip)
+    {
+        if (auto* p = dynamic_cast<juce::AudioParameterChoice*> (proc.apvts.getParameter (id)))
+            box.addItemList (p->choices, 1);
+        box.setTooltip (tip);
+        box.setBounds (b);
+        addAndMakeVisible (box);
+        att = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, id, box);
+    }
+
+    void toggleBrowser()
+    {
+        if (browser != nullptr) { browser.reset(); repaint(); return; }
+        browser = std::make_unique<PresetBrowser> (proc, [this] { juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<LowFlowCanvas> (this)] { if (sp) { sp->browser.reset(); sp->repaint(); } }); });
+        addAndMakeVisible (*browser);
+        browser->setBounds (24, 118, 1152, 548);
+        repaint();
+    }
+
+    void showPage (int newPage)
+    {
+        page = newPage;
+        const bool main = page == 0;
+        for (juce::Component* c : { (juce::Component*) &envelope, (juce::Component*) &envReadout, (juce::Component*) &scView,
+                                    (juce::Component*) &scOn, (juce::Component*) &scBend, (juce::Component*) &scName,
+                                    (juce::Component*) &monoBtn, (juce::Component*) &legatoBtn, (juce::Component*) &lockBtn,
+                                    (juce::Component*) &analogBtn, (juce::Component*) &floorBox, (juce::Component*) &monoLowBox,
+                                    (juce::Component*) &bendBox })
+            c->setVisible (main);
+        for (auto* b : shapeButtons) b->setVisible (main);
+        std::vector<Knob*> knobs { &scDepth, &scShift, &brk, &velKnob };
+        for (auto& k : shapeKnobs) knobs.push_back (&k);
+        for (auto* k : knobs) { k->slider.setVisible (main); k->label.setVisible (main); }
+        for (auto* c : cards) c->setVisible (! main);
+        if (! main) layoutCards();
+        if (browser != nullptr) browser->toFront (false);
+        repaint();
+    }
+
+    void timerCallback() override
+    {
+        if (proc.getPresetIndex() != lastPreset)
+        {
+            lastPreset = proc.getPresetIndex();
+            if (browser != nullptr) browser->repaint();
+            repaint();
+        }
+        if (proc.accentFlash.exchange (0.0f) > 0.5f) accentGlow = 1.0f;
+        else accentGlow *= 0.86f;
+        plate.repaint();
+        repaint (1060, 6, 110, 106);         // gauge
+        repaint (100, 770, 990, 26);          // footer note
+        if (page == 0)
+        {
+            const int shape = (int) proc.apvts.getRawParameterValue ("sc_shape")->load();
+            if (shape >= 0 && shape < shapeButtons.size() && ! shapeButtons[shape]->getToggleState())
+                shapeButtons[shape]->setToggleState (true, juce::dontSendNotification);
+            scName.setText ("SHAPE  " + juce::String (scShapeName (shape)) + "   -   DRAG ON THE GRAPH TO DRAW", juce::dontSendNotification);
+            auto val = [this] (const char* id) { return proc.apvts.getParameter (id)->getCurrentValueAsText(); };
+            const float curve = proc.apvts.getRawParameterValue ("curve")->load();
+            envReadout.setText ("ATTACK " + val ("attack") + "    DECAY " + val ("decay") + "    SUSTAIN " + val ("sustain")
+                                    + "    RELEASE " + val ("release") + "    BEND " + juce::String (curve >= 0 ? "+" : "") + juce::String (curve, 2),
+                                juce::dontSendNotification);
+            envelope.repaint();
+            scView.repaint();
+            repaint (1004, 146, 60, 166);    // piston
+        }
+    }
+
+    static constexpr int gap = 24;
+    LowFlowProcessor& proc;
+    LowFlowEditor& editor;
+    juce::Image paint_, wordmark, icon;
+
+    EnvelopeGraph envelope;
+    SidechainView scView;
+    SoundPlate plate;
+    juce::TextButton prevButton { "<" }, nextButton { ">" }, browseButton { "BROWSE" }, mainTab { "MAIN" }, fxTab { "FX" }, sizeButton { "SIZE" };
+    juce::Label envReadout, scName;
+    juce::ToggleButton scOn { "ON" }, scBend { "BEND" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> scOnA, scBendA;
+    juce::OwnedArray<juce::TextButton> shapeButtons;
+    Knob scDepth, scShift, brk, velKnob;
+    std::array<Knob, 8> shapeKnobs;
+    juce::ToggleButton monoBtn { "MONO" }, legatoBtn { "LEGATO" }, lockBtn { "LOCK" }, analogBtn { "ANALOG" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> monoA, legatoA, lockA, analogA;
+    juce::ComboBox floorBox, monoLowBox, bendBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> floorA, monoLowA, bendA;
+    juce::OwnedArray<FxCard> cards;
+    juce::MidiKeyboardComponent keyboard;
+    std::unique_ptr<PresetBrowser> browser;
+    int page = 0, lastPreset = -1;
+    float accentGlow = 0.0f;
+};
+
+//==============================================================================
 // FX cards
-FxCard::FxCard (LowFlowEditor& o, LowFlowProcessor& p, int id) : fxId (id), owner (o)
+FxCard::FxCard (LowFlowCanvas& o, LowFlowProcessor& p, int id) : fxId (id), owner (o)
 {
     const auto pre = LowFlowProcessor::fxPrefix (id);
     addAndMakeVisible (onButton);
     onAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (p.apvts, pre + "_on", onButton);
+    onButton.onStateChange = [this] { repaint(); owner.repaint(); };
     static const char* names[NumFx][3] = { { "AMOUNT", "FREQ", "MIX" }, { "DRIVE", "TONE", "MIX" }, { "TIME", "FEEDBACK", "MIX" },
                                            { "SIZE", "DAMP", "MIX" }, { "RATE", "DEPTH", "MIX" }, { "RATE", "DEPTH", "MIX" } };
     const juce::String ids[3] = { pre + "_a", pre + "_b", pre + "_mix" };
@@ -247,15 +737,14 @@ FxCard::FxCard (LowFlowEditor& o, LowFlowProcessor& p, int id) : fxId (id), owne
     {
         auto& k = knobs[(size_t) i];
         k.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        k.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 15);
-        k.setColour (juce::Slider::rotarySliderFillColourId, i == 2 ? chromeHi : ember);
-        k.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+        k.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 16);
+        k.getProperties().set ("chrome", i == 2);
         addAndMakeVisible (k);
         attach[(size_t) i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (p.apvts, ids[i], k);
         auto& l = labels[(size_t) i];
         l.setText (names[id][i], juce::dontSendNotification);
-        l.setFont (mono (9.5f, false, 0.22f));
-        l.setColour (juce::Label::textColourId, dim);
+        l.setFont (lf::mono (10.0f, true, 0.22f));
+        l.setColour (juce::Label::textColourId, lf::text);
         l.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (l);
     }
@@ -273,47 +762,53 @@ FxCard::FxCard (LowFlowEditor& o, LowFlowProcessor& p, int id) : fxId (id), owne
 
 void FxCard::paint (juce::Graphics& g)
 {
-    auto r = getLocalBounds().toFloat().reduced (0.5f);
+    using namespace lf;
+    auto r = getLocalBounds().toFloat().reduced (1.0f, 2.0f);
     const bool on = onButton.getToggleState();
-    g.setColour (panel.withAlpha (draggingCard ? 1.0f : 0.95f));
-    g.fillRoundedRectangle (r, 10.0f);
-    g.setColour (draggingCard ? ember : (on ? ember.withAlpha (0.55f) : panelEdge));
-    g.drawRoundedRectangle (r, 10.0f, draggingCard ? 1.6f : 1.0f);
-    // header (drag handle)
-    auto head = r.removeFromTop (44.0f);
+    g.setColour (juce::Colours::black.withAlpha (0.5f));
+    g.fillRoundedRectangle (r.translated (0, 4), 12);
+    g.setColour (panel.withAlpha (draggingCard ? 1.0f : 0.92f));
+    g.fillRoundedRectangle (r, 12);
+    drawChromeFrame (g, r, 12, draggingCard ? 2.2f : 1.4f);
+    if (on)
+    {
+        g.setColour (ember.withAlpha (0.25f));
+        g.drawRoundedRectangle (r.reduced (5.0f), 8, 1.0f);
+    }
+    auto head = r.removeFromTop (60.0f);
     g.setFont (mono (9.5f, false, 0.25f));
-    g.setColour (faint);
-    g.drawText (juce::String::formatted ("%02d", slot + 1), head.withTrimmedLeft (12).withHeight (20).translated (0, 6).toNearestInt(), juce::Justification::centredLeft);
-    g.setFont (mono (12.0f, true, 0.2f));
+    g.setColour (dim);
+    g.drawText (juce::String::formatted ("%02d", slot + 1), (int) head.getX() + 18, (int) head.getY() + 44, 40, 14, juce::Justification::centredLeft);
+    g.setFont (mono (13.0f, true, 0.2f));
     g.setColour (on ? text : dim);
-    g.drawText (fxName (fxId), head.withTrimmedLeft (12).withTrimmedTop (20).toNearestInt(), juce::Justification::centredLeft);
-    // grip dots
-    g.setColour (isMouseOver() ? ember.withAlpha (0.8f) : faint);
+    g.drawText (fxName (fxId), (int) head.getX() + 18, (int) head.getY() + 58, (int) head.getWidth() - 50, 18, juce::Justification::centredLeft);
+    // grip
+    g.setColour (isMouseOver() ? ember.withAlpha (0.9f) : faint);
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 2; ++j)
-            g.fillEllipse (r.getRight() - 22.0f + (float) j * 6.0f, head.getY() + 12.0f + (float) i * 6.0f, 2.5f, 2.5f);
-    g.setColour (panelEdge);
-    g.drawHorizontalLine ((int) head.getBottom(), r.getX() + 10, r.getRight() - 10);
+            g.fillEllipse (r.getRight() - 26.0f + (float) j * 6.0f, head.getY() + 50.0f + (float) i * 6.0f, 2.5f, 2.5f);
+    g.setColour (juce::Colour (0xff26272c));
+    g.drawHorizontalLine ((int) head.getBottom() + 24, r.getX() + 12, r.getRight() - 12);
 }
 
 void FxCard::resized()
 {
-    auto r = getLocalBounds().reduced (8);
-    r.removeFromTop (44);
-    onButton.setBounds (r.removeFromTop (28).reduced (4, 2));
-    r.removeFromTop (4);
+    auto r = getLocalBounds().reduced (12, 10);
+    r.removeFromTop (78);
+    onButton.setBounds (r.removeFromTop (30).reduced (6, 2));
+    r.removeFromTop (16);
     const int each = r.getHeight() / 3;
     for (int i = 0; i < 3; ++i)
     {
         auto cell = r.removeFromTop (each);
-        labels[(size_t) i].setBounds (cell.removeFromTop (14));
-        knobs[(size_t) i].setBounds (cell.reduced (10, 0));
+        labels[(size_t) i].setBounds (cell.removeFromTop (16));
+        knobs[(size_t) i].setBounds (cell.reduced (14, 0));
     }
 }
 
 void FxCard::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.y < 44)
+    if (e.y < 78)
     {
         draggingCard = true;
         toFront (false);
@@ -354,17 +849,18 @@ PresetBrowser::PresetBrowser (LowFlowProcessor& p, std::function<void()> onClose
     }
     catButtons[0]->setToggleState (true, juce::dontSendNotification);
 
-    genreBox.addItem ("ALL GENRES", 1);
+    genreBox.addItem ("All genres", 1);
     int id = 2;
-    for (auto& gname : genreNames()) genreBox.addItem (juce::String (gname).toUpperCase(), id++);
+    for (auto& gname : genreNames()) genreBox.addItem (juce::String (gname), id++);
     genreBox.setSelectedId (1, juce::dontSendNotification);
     genreBox.onChange = [this] { refresh(); };
     addAndMakeVisible (genreBox);
 
+    closeButton.getProperties().set ("candy", true);
     closeButton.onClick = [this] { closeFn(); };
     addAndMakeVisible (closeButton);
 
-    list.setRowHeight (28);
+    list.setRowHeight (30);
     list.setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     list.setColour (juce::ListBox::outlineColourId, juce::Colours::transparentBlack);
     addAndMakeVisible (list);
@@ -386,38 +882,43 @@ void PresetBrowser::refresh()
     }
     list.updateContent();
     list.repaint();
+    repaint();
 }
 
 void PresetBrowser::paint (juce::Graphics& g)
 {
-    g.fillAll (bg);
-    auto r = getLocalBounds().toFloat().reduced (0.5f);
-    g.setColour (panelEdge);
-    g.drawRoundedRectangle (r, 10.0f, 1.0f);
-    g.setFont (mono (11.0f, true, 0.3f));
-    g.setColour (text);
-    g.drawText ("SOUNDS", 20, 14, 200, 16, juce::Justification::centredLeft);
-    g.setFont (mono (10.0f, false, 0.2f));
+    using namespace lf;
+    g.setColour (black);
+    g.fillRoundedRectangle (getLocalBounds().toFloat().reduced (1.0f), 14.0f);
+    drawPanel (g, getLocalBounds().toFloat().reduced (1.0f), "Sounds", juce::String ((int) visible.size()) + " SHOWN   -   STAR = FAVOURITE");
+    const auto& p = presets()[(size_t) proc.getPresetIndex()];
+    auto foot = getLocalBounds().reduced (24, 14).removeFromBottom (20);
+    g.setColour (ember);
+    g.setFont (mono (10.0f, true, 0.2f));
+    g.drawText (juce::String (p.name).toUpperCase(), foot.removeFromLeft (180), juce::Justification::centredLeft);
     g.setColour (dim);
-    g.drawText (juce::String ((int) visible.size()) + " SHOWN  -  CLICK A STAR TO SAVE A FAVOURITE", 200, 14, 420, 16, juce::Justification::centredLeft);
+    g.setFont (mono (10.0f, false, 0.06f));
+    g.drawText (juce::String (p.note), foot, juce::Justification::centredLeft);
 }
 
 void PresetBrowser::resized()
 {
-    auto r = getLocalBounds().reduced (16);
+    auto r = getLocalBounds().reduced (22, 14);
     auto top = r.removeFromTop (30);
-    closeButton.setBounds (top.removeFromRight (90).reduced (0, 2));
-    top.removeFromRight (10);
-    genreBox.setBounds (top.removeFromRight (220).reduced (0, 2));
-    r.removeFromTop (10);
-    auto left = r.removeFromLeft (150);
-    for (auto* b : catButtons) { b->setBounds (left.removeFromTop (28).reduced (0, 2)); }
-    r.removeFromLeft (14);
+    closeButton.setBounds (top.removeFromRight (100).reduced (0, 0));
+    top.removeFromRight (12);
+    genreBox.setBounds (top.removeFromRight (230).reduced (0, 1));
+    r.removeFromTop (14);
+    r.removeFromBottom (26);
+    auto left = r.removeFromLeft (156);
+    for (auto* b : catButtons) b->setBounds (left.removeFromTop (34).reduced (0, 2));
+    r.removeFromLeft (16);
     list.setBounds (r);
 }
 
 void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool)
 {
+    using namespace lf;
     if (row < 0 || row >= (int) visible.size()) return;
     const int idx = visible[(size_t) row];
     const auto& p = presets()[(size_t) idx];
@@ -425,351 +926,66 @@ void PresetBrowser::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
     if (current)
     {
         g.setColour (ember.withAlpha (0.16f));
-        g.fillRoundedRectangle (0.0f, 1.0f, (float) w, (float) h - 2.0f, 5.0f);
+        g.fillRoundedRectangle (0.0f, 1.0f, (float) w, (float) h - 2.0f, 6.0f);
+        g.setColour (ember);
+        g.fillRoundedRectangle (0.0f, 6.0f, 3.0f, (float) h - 12.0f, 1.5f);
     }
     const bool fav = proc.isFavourite (idx);
     g.setColour (fav ? ember : faint);
-    g.setFont (juce::Font (juce::FontOptions (15.0f)));
-    g.drawText (fav ? juce::String::fromUTF8 ("\xe2\x98\x85") : juce::String::fromUTF8 ("\xe2\x98\x86"), 6, 0, 22, h, juce::Justification::centred);
-    g.setFont (mono (12.5f, current, 0.08f));
-    g.setColour (current ? text : text.withAlpha (0.85f));
-    g.drawText (juce::String (p.name).toUpperCase(), 36, 0, w / 2, h, juce::Justification::centredLeft);
-    g.setFont (mono (9.5f, false, 0.18f));
+    g.setFont (juce::Font (juce::FontOptions (16.0f)));
+    g.drawText (fav ? juce::String::fromUTF8 ("\xe2\x98\x85") : juce::String::fromUTF8 ("\xe2\x98\x86"), 6, 0, 24, h, juce::Justification::centred);
+    g.setFont (sans (15.0f, current));
+    g.setColour (current ? text : text.withAlpha (0.86f));
+    g.drawText (juce::String (p.name), 38, 0, 200, h, juce::Justification::centredLeft);
+    g.setFont (mono (9.5f, false, 0.16f));
     g.setColour (dim);
-    g.drawText (juce::String (categoryNames()[(size_t) p.category]).toUpperCase() + "   " + genreList (p.genres),
-                w / 2, 0, w / 2 - 8, h, juce::Justification::centredRight);
+    g.drawText (juce::String (categoryNames()[(size_t) p.category]).toUpperCase(), 240, 0, 90, h, juce::Justification::centredLeft);
+    g.drawText (genreList (p.genres, 4), 330, 0, w - 338, h, juce::Justification::centredRight);
 }
 
 void PresetBrowser::listBoxItemClicked (int row, const juce::MouseEvent& e)
 {
     if (row < 0 || row >= (int) visible.size()) return;
     const int idx = visible[(size_t) row];
-    if (e.x < 32) { proc.toggleFavourite (idx); if (category == -2) refresh(); else list.repaintRow (row); return; }
+    if (e.x < 34) { proc.toggleFavourite (idx); if (category == -2) refresh(); else list.repaintRow (row); return; }
     proc.setPresetIndex (idx);
     list.repaint();
+    repaint();
 }
 
 void PresetBrowser::listBoxItemDoubleClicked (int row, const juce::MouseEvent& e)
 {
-    if (e.x >= 32 && row >= 0) closeFn();
+    if (e.x >= 34 && row >= 0) closeFn();
 }
 
 //==============================================================================
-// Editor
 LowFlowEditor::LowFlowEditor (LowFlowProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), envelope (p), scView (p),
-      keyboard (p.keyboardState, juce::MidiKeyboardComponent::horizontalKeyboard)
+    : AudioProcessorEditor (&p), proc (p)
 {
+    juce::PropertiesFile::Options o;
+    o.applicationName = "LowFlowUI"; o.filenameSuffix = ".settings"; o.osxLibrarySubFolder = "Application Support"; o.folderName = "LowFlow";
+    props = std::make_unique<juce::PropertiesFile> (o);
     setLookAndFeel (&look);
-    wordmark = juce::ImageCache::getFromMemory (BinaryData::wordmark_png, BinaryData::wordmark_pngSize);
-    icon     = juce::ImageCache::getFromMemory (BinaryData::icon_png, BinaryData::icon_pngSize);
-
-    caption (soundCaption, "Sound");
-    presetName.setColour (juce::TextButton::buttonColourId, panel);
-    presetName.setTooltip ("Click to browse sounds");
-    presetName.onClick = [this] { browseButton.triggerClick(); };
-    addAndMakeVisible (presetName);
-    presetSub.setFont (mono (9.5f, false, 0.18f));
-    presetSub.setColour (juce::Label::textColourId, dim);
-    addAndMakeVisible (presetSub);
-    prevButton.onClick = [this] { proc.setPresetIndex (proc.getPresetIndex() - 1); };
-    nextButton.onClick = [this] { proc.setPresetIndex (proc.getPresetIndex() + 1); };
-    starButton.setTooltip ("Save this sound as a favourite");
-    starButton.onClick = [this] { proc.toggleFavourite (proc.getPresetIndex()); updatePresetLabels(); };
-    browseButton.setColour (juce::TextButton::buttonColourId, ember);
-    browseButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
-    browseButton.onClick = [this]
-    {
-        if (browser != nullptr) { browser.reset(); return; }
-        browser = std::make_unique<PresetBrowser> (proc, [this] { browser.reset(); });
-        addAndMakeVisible (*browser);
-        browser->setBounds (24, 92, W - 48, 394);
-    };
-    for (auto* b : { &prevButton, &nextButton, &starButton, &browseButton, &mainTab, &fxTab })
-        addAndMakeVisible (b);
-    for (auto* t : { &mainTab, &fxTab }) { t->setClickingTogglesState (true); t->setRadioGroupId (5); }
-    mainTab.setToggleState (true, juce::dontSendNotification);
-    mainTab.onClick = [this] { showPage (0); };
-    fxTab.onClick = [this] { showPage (1); };
-
-    // main
-    addAndMakeVisible (envelope);
-    envReadout.setFont (mono (10.0f, false, 0.16f));
-    envReadout.setColour (juce::Label::textColourId, dim);
-    addAndMakeVisible (envReadout);
-    addAndMakeVisible (scView);
-    for (auto* t : { &scOn, &scBend }) addAndMakeVisible (t);
-    scOnA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "sc_on", scOn);
-    scBendA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "sc_bend", scBend);
-    scBend.setTooltip ("Only the low end ducks; the top rings through");
-    for (int i = 0; i <= numScShapes; ++i)
-    {
-        auto* b = shapeButtons.add (new juce::TextButton (i < numScShapes ? juce::String (i + 1) : juce::String ("DRAW")));
-        b->setClickingTogglesState (true);
-        b->setRadioGroupId (9);
-        b->setTooltip (scShapeName (i));
-        b->onClick = [this, i] { setParam (proc.apvts, "sc_shape", (float) i); };
-        addAndMakeVisible (b);
-    }
-    scName.setFont (mono (10.0f, false, 0.2f));
-    scName.setColour (juce::Label::textColourId, dim);
-    addAndMakeVisible (scName);
-    addKnob (scDepth, "sc_depth", "Depth", ember);
-    addKnob (scShift, "sc_shift", "Shift", chromeHi);
-
-    addKnob (cutoff, "cutoff", "Cutoff", ember);
-    addKnob (reso, "reso", "Reso", ember);
-    addKnob (contour, "contour", "Contour", ember);
-    addKnob (glide, "glide", "Glide", chromeHi);
-    addKnob (width, "width", "Width", chromeHi);
-    addKnob (volume, "volume", "Volume", chromeHi);
-    addKnob (brk, "break", "Break", ember);
-    brk.slider.setTooltip ("Breakdown: sweeps in a high-pass and turns off the sidechain");
-    for (auto* t : { &monoBtn, &legatoBtn, &lockBtn }) addAndMakeVisible (t);
-    monoA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "mono", monoBtn);
-    legatoA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "legato", legatoBtn);
-    lockA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, "lock", lockBtn);
-    lockBtn.setTooltip ("Keep your filter, envelope and glide when you change sounds");
-
-    // fx
-    const auto order = proc.getFxOrder();
-    for (int slot = 0; slot < NumFx; ++slot)
-    {
-        auto* c = cards.add (new FxCard (*this, proc, order[(size_t) slot]));
-        c->slot = slot;
-        addChildComponent (c);
-    }
-
-    keyboard.setAvailableRange (24, 84);
-    keyboard.setOctaveForMiddleC (4);
-    keyboard.setColour (juce::MidiKeyboardComponent::whiteNoteColourId, juce::Colour (0xffd9dbe0));
-    keyboard.setColour (juce::MidiKeyboardComponent::blackNoteColourId, juce::Colour (0xff17181b));
-    keyboard.setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, juce::Colour (0xff8b8d96));
-    keyboard.setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, ember);
-    keyboard.setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId, ember.withAlpha (0.3f));
-    keyboard.setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
-    keyboard.setColour (juce::MidiKeyboardComponent::upDownButtonBackgroundColourId, panel);
-    keyboard.setColour (juce::MidiKeyboardComponent::upDownButtonArrowColourId, ember);
-    keyboard.setWantsKeyboardFocus (false);
-    addAndMakeVisible (keyboard);
-
-    setSize (W, H);
-    showPage (0);
-    startTimerHz (30);
+    canvas = std::make_unique<LowFlowCanvas> (p, *this);
+    canvas->setBounds (0, 0, designW, designH);
+    addAndMakeVisible (*canvas);
+    canvas->sendLookAndFeelChange();   // children were built before the canvas had a parent
+    setUiScale ((float) props->getDoubleValue ("scale", 0.8));
 }
 
 LowFlowEditor::~LowFlowEditor()
 {
-    stopTimer();
+    canvas.reset();
     setLookAndFeel (nullptr);
 }
 
-void LowFlowEditor::caption (juce::Label& l, const juce::String& t)
+void LowFlowEditor::setUiScale (float s)
 {
-    l.setText (t.toUpperCase(), juce::dontSendNotification);
-    l.setFont (mono (10.0f, false, 0.22f));
-    l.setColour (juce::Label::textColourId, dim);
-    addAndMakeVisible (l);
+    uiScale = s;
+    props->setValue ("scale", (double) s);
+    props->saveIfNeeded();
+    canvas->setTransform (juce::AffineTransform::scale (s));
+    setSize (juce::roundToInt (designW * s), juce::roundToInt (designH * s));
 }
 
-void LowFlowEditor::addKnob (Knob& k, const juce::String& id, const juce::String& name, juce::Colour accent)
-{
-    k.slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    k.slider.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 80, 15);
-    k.slider.setColour (juce::Slider::rotarySliderFillColourId, accent);
-    k.slider.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    addAndMakeVisible (k.slider);
-    k.attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, k.slider);
-    caption (k.label, name);
-    k.label.setJustificationType (juce::Justification::centred);
-}
-
-void LowFlowEditor::showPage (int newPage)
-{
-    page = newPage;
-    const bool main = page == 0;
-    for (juce::Component* c : { (juce::Component*) &envelope, (juce::Component*) &envReadout, (juce::Component*) &scView,
-                                (juce::Component*) &scOn, (juce::Component*) &scBend, (juce::Component*) &scName,
-                                (juce::Component*) &monoBtn, (juce::Component*) &legatoBtn, (juce::Component*) &lockBtn })
-        c->setVisible (main);
-    for (auto* b : shapeButtons) b->setVisible (main);
-    for (auto* k : { &scDepth, &scShift, &cutoff, &reso, &contour, &glide, &width, &volume, &brk })
-    {
-        k->slider.setVisible (main);
-        k->label.setVisible (main);
-    }
-    for (auto* c : cards) c->setVisible (! main);
-    if (! main) layoutCards();
-    repaint();
-}
-
-void LowFlowEditor::layoutCards (FxCard* except)
-{
-    const auto a = fxArea();
-    const int gap = 10;
-    const int cw = (a.getWidth() - gap * (NumFx - 1)) / NumFx;
-    for (auto* c : cards)
-        if (c != except)
-            c->setBounds (a.getX() + c->slot * (cw + gap), a.getY(), cw, a.getHeight());
-}
-
-void LowFlowEditor::cardDragged (FxCard& card)
-{
-    const auto a = fxArea();
-    const int gap = 10;
-    const int cw = (a.getWidth() - gap * (NumFx - 1)) / NumFx;
-    const int target = juce::jlimit (0, NumFx - 1, (card.getBounds().getCentreX() - a.getX()) / (cw + gap));
-    if (target == card.slot) return;
-    // shift the others to make room
-    for (auto* c : cards)
-    {
-        if (c == &card) continue;
-        if (card.slot < target && c->slot > card.slot && c->slot <= target) --c->slot;
-        else if (card.slot > target && c->slot >= target && c->slot < card.slot) ++c->slot;
-    }
-    card.slot = target;
-    std::array<int, NumFx> order {};
-    for (auto* c : cards) order[(size_t) c->slot] = c->fxId;
-    proc.setFxOrder (order);
-    layoutCards (&card);
-    for (auto* c : cards) c->repaint();
-}
-
-void LowFlowEditor::cardDropped (FxCard&)
-{
-    layoutCards();
-}
-
-void LowFlowEditor::updatePresetLabels()
-{
-    const int idx = proc.getPresetIndex();
-    const auto& p = presets()[(size_t) idx];
-    presetName.setButtonText (juce::String (p.name).toUpperCase());
-    presetSub.setText (juce::String (categoryNames()[(size_t) p.category]).toUpperCase() + "   " + genreList (p.genres), juce::dontSendNotification);
-    starButton.setButtonText (proc.isFavourite (idx) ? juce::String::fromUTF8 ("\xe2\x98\x85") : juce::String::fromUTF8 ("\xe2\x98\x86"));
-    starButton.setColour (juce::TextButton::textColourOffId, proc.isFavourite (idx) ? ember : text);
-}
-
-void LowFlowEditor::timerCallback()
-{
-    if (proc.getPresetIndex() != lastPreset)
-    {
-        lastPreset = proc.getPresetIndex();
-        updatePresetLabels();
-        if (browser != nullptr) browser->repaint();
-    }
-    if (page == 0)
-    {
-        const int shape = (int) proc.apvts.getRawParameterValue ("sc_shape")->load();
-        if (shape >= 0 && shape < shapeButtons.size() && ! shapeButtons[shape]->getToggleState())
-            shapeButtons[shape]->setToggleState (true, juce::dontSendNotification);
-        scName.setText ("SHAPE  " + juce::String (scShapeName (shape)) + "   -   DRAG ON THE GRAPH TO DRAW", juce::dontSendNotification);
-
-        auto val = [this] (const char* id) { return proc.apvts.getParameter (id)->getCurrentValueAsText(); };
-        const float curve = proc.apvts.getRawParameterValue ("curve")->load();
-        envReadout.setText ("ATTACK " + val ("attack") + "    DECAY " + val ("decay") + "    SUSTAIN " + val ("sustain")
-                                + "    RELEASE " + val ("release") + "    BEND " + juce::String (curve >= 0 ? "+" : "") + juce::String (curve, 2),
-                            juce::dontSendNotification);
-        envelope.repaint();
-        scView.repaint();
-    }
-}
-
-void LowFlowEditor::drawPanel (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title)
-{
-    auto f = r.toFloat();
-    g.setColour (panel.withAlpha (0.92f));
-    g.fillRoundedRectangle (f, 10.0f);
-    g.setColour (panelEdge);
-    g.drawRoundedRectangle (f.reduced (0.5f), 10.0f, 1.0f);
-    g.setColour (text);
-    g.setFont (mono (10.5f, true, 0.3f));
-    g.drawText (title, r.getX() + 14, r.getY() + 8, 200, 14, juce::Justification::centredLeft);
-}
-
-void LowFlowEditor::paint (juce::Graphics& g)
-{
-    const auto bounds = getLocalBounds();
-    g.fillAll (bg);
-    juce::ColourGradient lift (bgLift, (float) bounds.getCentreX(), 40.0f, bg, (float) bounds.getCentreX(), (float) H * 0.9f, true);
-    g.setGradientFill (lift);
-    g.fillRect (bounds);
-    drawHalftone (g, bounds.withTrimmedTop (bounds.getHeight() / 2), 9.0f);
-
-    g.setOpacity (1.0f);
-    g.drawImage (icon, juce::Rectangle<float> (22.0f, 18.0f, 46.0f, 46.0f), juce::RectanglePlacement::centred);
-    const float wmH = 30.0f, wmW = wmH * (float) wordmark.getWidth() / (float) std::max (1, wordmark.getHeight());
-    g.drawImage (wordmark, juce::Rectangle<float> (80.0f, 26.0f, wmW, wmH), juce::RectanglePlacement::centred);
-    g.setColour (panelEdge);
-    g.fillRect (80.0f + wmW + 16.0f, 20.0f, 1.0f, 44.0f);
-
-    if (page == 0)
-    {
-        drawPanel (g, { 24, 92, 560, 248 }, "ENVELOPE");
-        drawPanel (g, { 596, 92, 360, 248 }, "SIDECHAIN");
-        drawPanel (g, { 24, 350, 932, 134 }, "SHAPE");
-        g.setColour (ember.withAlpha (0.25f));
-        g.fillRect (776, 362, 1, 110);
-    }
-    else
-    {
-        g.setColour (text);
-        g.setFont (mono (10.5f, true, 0.3f));
-        g.drawText ("FX RACK", 24, 92, 200, 14, juce::Justification::centredLeft);
-        g.setFont (mono (9.5f, false, 0.2f));
-        g.setColour (dim);
-        g.drawText ("SIGNAL FLOWS LEFT TO RIGHT  -  DRAG A CARD BY ITS TOP TO REORDER", 130, 92, 520, 14, juce::Justification::centredLeft);
-    }
-
-    g.setFont (mono (9.5f, false, 0.28f));
-    g.setColour (faint);
-    g.drawText ("LF / 002", W - 324, 4, 300, 12, juce::Justification::centredRight);
-    g.drawText ("DEEP SYNTH BASS  -  HOUSE / DANCE", W - 324, H - 18, 300, 12, juce::Justification::centredRight);
-}
-
-void LowFlowEditor::resized()
-{
-    // header
-    soundCaption.setBounds (362, 12, 120, 14);
-    presetName.setBounds (362, 28, 250, 32);
-    presetSub.setBounds (362, 62, 420, 14);
-    prevButton.setBounds (618, 28, 30, 32);
-    nextButton.setBounds (650, 28, 30, 32);
-    starButton.setBounds (684, 28, 32, 32);
-    mainTab.setBounds (726, 28, 62, 32);
-    fxTab.setBounds (792, 28, 50, 32);
-    browseButton.setBounds (W - 24 - 104, 24, 104, 40);
-
-    // envelope + sidechain
-    envelope.setBounds (24, 112, 560, 200);
-    envReadout.setBounds (38, 316, 540, 16);
-    scOn.setBounds (720, 96, 120, 22);
-    scBend.setBounds (846, 96, 100, 22);
-    scView.setBounds (610, 124, 236, 120);
-    scDepth.label.setBounds (854, 120, 96, 12);
-    scDepth.slider.setBounds (854, 132, 96, 56);
-    scShift.label.setBounds (854, 190, 96, 12);
-    scShift.slider.setBounds (854, 202, 96, 56);
-    scName.setBounds (610, 264, 340, 14);
-    const int bw = 34;
-    for (int i = 0; i < shapeButtons.size(); ++i)
-        shapeButtons[i]->setBounds (610 + i * (bw + 2), 290, i == numScShapes ? 52 : bw, 28);
-
-    // shape row
-    int x = 36;
-    for (auto* k : { &cutoff, &reso, &contour, &glide, &width, &volume })
-    {
-        k->label.setBounds (x, 372, 88, 12);
-        k->slider.setBounds (x, 386, 88, 90);
-        x += 92;
-    }
-    monoBtn.setBounds (600, 380, 160, 24);
-    legatoBtn.setBounds (600, 410, 160, 24);
-    lockBtn.setBounds (600, 440, 170, 24);
-    brk.label.setBounds (790, 366, 150, 14);
-    brk.slider.setBounds (800, 380, 130, 100);
-
-    keyboard.setBounds (24, 496, W - 48, 70);
-    keyboard.setKeyWidth ((float) (W - 48) / 36.0f);
-    if (page == 1) layoutCards();
-}
+void LowFlowEditor::paint (juce::Graphics& g) { g.fillAll (lf::black); }

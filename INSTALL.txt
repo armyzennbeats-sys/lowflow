@@ -12,14 +12,23 @@ FL STUDIO
    Options > Manage plugins > Find installed plugins. Add it from the Channel rack: + > LowFlow.
 
 USING IT
-   BROWSE / the sound name   pick from 54 sounds in 9 categories, filter by genre, star favourites
+   BROWSE / the sound name   pick from 69 sounds in 9 categories, filter by genre, star favourites
    < >                       flip through sounds while your loop plays
    Envelope graph            drag the points; drag the middle of the decay to bend it
-   Lock settings             keep your filter, envelope and glide when you change sounds
-   Sidechain                 pumps on every quarter note; pick a shape, or drag on the graph to draw one
-   Bend                      only the low end ducks, the top rings through
-   Break                     one knob for breakdowns: high-pass sweep + sidechain off
+   DRIVE                     saturation before the filter
+   ACCENT                    notes at velocity 100+ get a 303-style accent (brighter snap, louder)
+   Overlapping notes         slide into each other (MONO + LEGATO), like a 303 slide
+   PUMP                      built-in sidechain on every beat; pick a shape or drag on the graph to draw
+   BEND (pump)               only the low end ducks, the top rings through
+   BREAK                     one knob for breakdowns: high-pass sweep + sidechain off
+   LOCK                      keep your knobs when you change sounds
+   ANALOG                    off = every note starts identically (tight low end); on = free-running
+   FLOOR                     notes below this pitch jump up an octave so the sub never disappears
+   MONO LOW                  everything below this frequency is mono
+   BEND (setup) / VELOCITY   pitch-bend range / how much velocity changes the level
+   Mod wheel                 opens the filter
    FX tab                    erosion, distortion, delay, reverb, chorus, phaser; drag cards to reorder
+   SIZE                      window size 70-120%
 
 PAIRS WITH LOWROLL
    Put LowRoll on one channel with its built-in synth off, send its MIDI out to LowFlow,

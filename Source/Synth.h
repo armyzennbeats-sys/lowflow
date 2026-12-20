@@ -15,9 +15,24 @@ namespace lowflow
         float cutoff = 1200, reso = 0.2f, contour = 1.0f;
         float attack = 0.002f, decay = 0.3f, sustain = 0.6f, release = 0.08f, curve = 0.0f;
         float glideMs = 40, width = 0.5f;
+        float drive = 0.0f;       // added to the sound's own drive
+        float accent = 0.25f;     // 303-style accent depth for notes at velocity >= 100
+        float velSens = 0.45f;    // how much velocity changes the level
+        float wheel = 0.0f;       // mod wheel: opens the filter up to 3 octaves
+        int   floorNote = 0;      // fold notes below this MIDI note up an octave (0 = off)
+        bool  analog = false;     // free-running oscillator phase instead of a locked restart
         bool  mono = true, legato = true;
-        float pitchBend = 0.0f; // semitones
+        float pitchBend = 0.0f;   // semitones
     };
+
+    constexpr float kAccentVelocity = 100.0f / 127.0f;
+
+    inline int foldNote (int note, int floorNote)
+    {
+        if (floorNote <= 0) return note;
+        while (note < floorNote) note += 12;
+        return note;
+    }
 
     class Voice
     {
@@ -27,20 +42,24 @@ namespace lowflow
         void reset()
         {
             stage = Stage::Idle;
-            amp = 0; fenv = 0; penv = 0;
+            amp = 0; fenv = 0; penv = 0; aenv = 0; accSm = 0;
             for (auto& p : uniPhase) p = 0;
-            ph2 = phSub = phMod = 0;
+            ph2 = phSub = phMod = 0; fb1 = fb2 = 0;
             for (auto& s : filt) s = {};
+            for (auto& l : ladder) l = {};
             note = -1;
         }
 
         bool active() const { return stage != Stage::Idle; }
         int  currentNote() const { return note; }
+        bool isAccented() const { return accented; }
         uint64_t age = 0;
 
-        void start (int midiNote, float velocity, bool glideFromCurrent, bool retrigger)
+        // midiNote is the key (for note-off matching); pitchNote is what sounds (after the floor fold)
+        void start (int midiNote, int pitchNote, float velocity, bool glideFromCurrent, bool retrigger,
+                    const Engine& e, const Controls& c)
         {
-            const double target = midiNote;
+            const double target = pitchNote;
             if (! glideFromCurrent || note < 0 || stage == Stage::Idle)
                 notePos = target;
             noteTarget = target;
@@ -48,11 +67,26 @@ namespace lowflow
             if (retrigger || stage == Stage::Idle || stage == Stage::Release)
             {
                 vel = velocity;
+                if (stage == Stage::Idle)
+                {
+                    // the filters stopped running when the last note died; clear what they were holding
+                    for (auto& st : filt) st = {};
+                    for (auto& l : ladder) l = {};
+                    accSm = 0;
+                }
+                if (amp < 0.02) restartPhases (e, c.analog);
+                accented = velocity >= kAccentVelocity - 1.0e-4f && c.accent > 0.001f;
+                if (accented) aenv = c.accent;
                 stage = Stage::Attack;
                 stageTime = 0;
                 fenv = 1.0;
                 penv = 1.0;
-                if (amp < 0.0001) for (int i = 0; i < 8; ++i) uniPhase[(size_t) i] = (double) (((unsigned) i * 2654435761u) % 1000u) / 1000.0;
+                if (e.drift > 0.0f)
+                {
+                    driftSemis = (rand01() - 0.5) * 2.0 * e.drift * 0.07;  // up to +/-7 cents
+                    driftCut   = std::pow (2.0, (rand01() - 0.5) * 2.0 * e.drift * 0.15);
+                }
+                else { driftSemis = 0; driftCut = 1; }
             }
         }
 
@@ -73,17 +107,27 @@ namespace lowflow
             const double relCoef   = std::exp (std::log (0.001) / (std::max (0.005, (double) c.release) * sr));
             const double sustain   = std::clamp ((double) c.sustain, 0.0, 1.0);
             const double curvePow  = std::pow (2.0, (double) c.curve * 2.5);       // >1 = punchier decay
-            const double fenvCoef  = std::exp (-1.0 / (std::max (0.003f, e.filterDecay) * sr));
+            // accent shortens the filter decay to ~200 ms, like the 303
+            const double fDecay    = accented ? std::min ((double) e.filterDecay, 0.2) : (double) e.filterDecay;
+            const double fenvCoef  = std::exp (-1.0 / (std::max (0.002, fDecay) * sr));
             const double penvCoef  = std::exp (-1.0 / (std::max (0.002f, e.pitchDecay) * sr));
             const double glideCoef = std::exp (-1.0 / (std::max (1.0f, c.glideMs) * 0.001 * 0.35 * sr));
+            const double reso      = std::clamp ((double) c.reso, 0.0, 1.0);
+            const double aenvCoef  = std::exp (-1.0 / (0.2 * sr));
+            const double accK      = 1.0 - std::exp (-1.0 / ((0.015 + 0.06 * reso) * sr)); // accent RC; slower with reso, so repeats stack
             const int    uni       = std::clamp (e.unison, 1, 8);
-            const double velAmt    = 0.55 + 0.45 * vel;
+            const double velAmt    = 1.0 - std::clamp ((double) c.velSens, 0.0, 1.0) * (1.0 - vel);
             const double velFilt   = 1.0 + e.velToFilter * (vel - 0.6) * 1.5;
-            const double k         = 2.0 - 1.96 * std::clamp ((double) c.reso, 0.0, 1.0) * (e.filterType == LP24 ? 0.92 : 1.0);
-            const double driveAmt  = 1.0 + e.drive * 6.0;
-            const double driveNorm = e.drive > 0.001f ? 1.0 / std::tanh (driveAmt * 0.6) : 1.0;
+            const double k         = 2.0 - 1.96 * reso * (e.filterType == LP24 ? 0.92 : 1.0);
+            const double driveTot  = std::clamp ((double) e.drive + c.drive, 0.0, 1.5);
+            const double driveAmt  = 1.0 + driveTot * 6.0;
+            const double driveNorm = driveTot > 0.001 ? 1.0 / std::tanh (driveAmt * 0.6) : 1.0;
             const double spread    = std::clamp ((double) c.width * 2.0, 0.0, 1.0);
             const bool   stereo    = uni > 1;
+            const double wheelMul  = std::pow (2.0, 3.0 * std::clamp ((double) c.wheel, 0.0, 1.0));
+            const double subRate   = e.subOctave >= 2 ? 0.25 : 0.5;
+            const bool   isLadder  = e.filterType == Ladder || e.filterType == Diode;
+            const double ladderK   = e.filterType == Diode ? reso * 3.3 : reso * 3.85;
 
             for (int i = 0; i < n; ++i)
             {
@@ -111,9 +155,11 @@ namespace lowflow
                 }
                 fenv *= fenvCoef;
                 penv *= penvCoef;
+                aenv *= aenvCoef;
+                accSm += accK * (aenv - accSm);
                 notePos = noteTarget + (notePos - noteTarget) * glideCoef;
 
-                const double pitch = notePos + c.pitchBend + e.pitchEnv * penv;
+                const double pitch = notePos + c.pitchBend + e.pitchEnv * penv + driftSemis;
                 const double freq = 440.0 * std::pow (2.0, (pitch - 69.0) / 12.0);
                 const double dt = std::min (0.45, freq / sr);
 
@@ -124,19 +170,21 @@ namespace lowflow
                     if (e.osc1 == Sine && e.fmRatio > 0)
                     {
                         const double index = e.fmIndex + e.fmEnv * fenv;
-                        const double m = std::sin (2.0 * kPi * phMod) * index;
-                        const double s = std::sin (2.0 * kPi * uniPhase[0] + m) * e.osc1Level;
+                        const double m = std::sin (2.0 * kPi * phMod + e.fmFeedback * 0.5 * (fb1 + fb2));
+                        fb2 = fb1; fb1 = m;
+                        const double s = std::sin (2.0 * kPi * uniPhase[0] + m * index) * e.osc1Level;
                         outL += s; outR += s;
-                        phMod += dt * e.fmRatio; phMod -= std::floor (phMod);
+                        phMod += std::min (0.45, dt * e.fmRatio); phMod -= std::floor (phMod);
                         uniPhase[0] += dt; uniPhase[0] -= std::floor (uniPhase[0]);
                     }
                     else if (e.osc1 == Organ)
                     {
                         const double p = 2.0 * kPi * uniPhase[0];
+                        static constexpr double harm[6] = { 1, 2, 3, 4, 6, 8 };
                         double s = 0;
-                        for (int h = 0; h < 4; ++h)
-                            if (e.organ[h] > 0 && dt * (h + 1) < 0.45)
-                                s += e.organ[h] * std::sin (p * (h + 1));
+                        for (int h = 0; h < 6; ++h)
+                            if (e.organ[h] > 0 && dt * harm[h] < 0.45)
+                                s += e.organ[h] * std::sin (p * harm[h]);
                         s *= 0.55 * e.osc1Level;
                         outL += s; outR += s;
                         uniPhase[0] += dt; uniPhase[0] -= std::floor (uniPhase[0]);
@@ -168,7 +216,7 @@ namespace lowflow
                 {
                     const double s = std::sin (2.0 * kPi * phSub) * e.sub;
                     outL += s; outR += s;
-                    phSub += dt * 0.5; phSub -= std::floor (phSub);
+                    phSub += dt * subRate; phSub -= std::floor (phSub);
                 }
                 if (e.noise > 0)
                 {
@@ -178,20 +226,29 @@ namespace lowflow
                 }
 
                 // ---- drive and filter
-                if (e.drive > 0.001f)
+                if (driveTot > 0.001)
                 {
                     outL = std::tanh (outL * driveAmt * 0.6) * driveNorm;
                     outR = stereo ? std::tanh (outR * driveAmt * 0.6) * driveNorm : outL;
                 }
 
-                double fc = c.cutoff * std::pow (2.0, c.contour * e.filterEnv * fenv * velFilt)
+                double fc = c.cutoff * driftCut * wheelMul
+                          * std::pow (2.0, c.contour * e.filterEnv * fenv * velFilt + accSm * 3.5)
                           * std::pow (2.0, e.keytrack * (notePos - 48.0) / 12.0);
-                fc = std::clamp (fc, 20.0, sr * 0.45);
+                fc = std::clamp (fc, 20.0, sr * (isLadder ? 0.42 : 0.45));
                 const double g = std::tan (kPi * fc / sr);
-                outL = filterSample (0, outL, g, k, e.filterType);
-                outR = stereo ? filterSample (1, outR, g, k, e.filterType) : outL;
+                if (isLadder)
+                {
+                    outL = ladderSample (0, outL, g, ladderK, e.filterType == Diode);
+                    outR = stereo ? ladderSample (1, outR, g, ladderK, e.filterType == Diode) : outL;
+                }
+                else
+                {
+                    outL = filterSample (0, outL, g, k, e.filterType);
+                    outR = stereo ? filterSample (1, outR, g, k, e.filterType) : outL;
+                }
 
-                const double a = amp * velAmt * e.gain * 0.35;
+                const double a = amp * velAmt * (1.0 + 0.5 * accSm) * e.gain * 0.35;
                 L[i] += (float) (outL * a);
                 R[i] += (float) (outR * a);
             }
@@ -200,6 +257,32 @@ namespace lowflow
     private:
         enum class Stage { Idle, Attack, Decay, Sustain, Release };
         struct SVF { double ic1 = 0, ic2 = 0, ic3 = 0, ic4 = 0; };
+        struct LadderState { double s[4] = { 0, 0, 0, 0 }; };
+
+        double rand01()
+        {
+            rng = rng * 1664525u + 1013904223u;
+            return (double) (rng >> 8) / 16777216.0;
+        }
+
+        // Locked: every oscillator restarts from the same point, so the low end and the kick line up the
+        // same way on every note. Analog: free-running, slightly different each time.
+        void restartPhases (const Engine& e, bool analog)
+        {
+            if (analog)
+            {
+                for (auto& p : uniPhase) p = rand01();
+                ph2 = rand01(); phSub = rand01(); phMod = rand01();
+            }
+            else
+            {
+                for (int i = 0; i < 8; ++i)
+                    uniPhase[(size_t) i] = i == 0 ? 0.0 : (double) (((unsigned) i * 2654435761u) % 1000u) / 1000.0;
+                ph2 = 0; phSub = 0; phMod = 0.5;  // modulator starts inverted: matches true FM (integrated) phase
+            }
+            fb1 = fb2 = 0;
+            (void) e;
+        }
 
         static double polyBlep (double t, double dt)
         {
@@ -265,15 +348,45 @@ namespace lowflow
             }
         }
 
+        // Zero-delay-feedback 4-pole ladder with a saturating input stage. The feedback loop is solved
+        // exactly for the linear part, then the input is shaped, so it stays stable at any cutoff.
+        double ladderSample (int ch, double x, double g, double kfb, bool diode)
+        {
+            auto& st = ladder[(size_t) ch].s;
+            const double G = g / (1.0 + g), oneMinusG = 1.0 - G;
+            const double G2 = G * G, G3 = G2 * G, G4 = G3 * G;
+            const double S = oneMinusG * (G3 * st[0] + G2 * st[1] + G * st[2] + st[3]);
+            const double y4lin = (G4 * x + S) / (1.0 + kfb * G4);
+            double u = x - kfb * y4lin;
+            // the input stage saturates, but only on big signals, so the resonance survives normal levels
+            if (diode)
+                u = (std::tanh (u * 0.45 + 0.06) - std::tanh (0.06)) / 0.45;  // softer knee, slightly asymmetric
+            else
+                u = std::tanh (u * 0.35) / 0.35;
+            double y = u;
+            for (int i = 0; i < 4; ++i)
+            {
+                const double v = (y - st[i]) * G;
+                const double out = v + st[i];
+                st[i] = out + v;
+                y = out;
+            }
+            // the ladder loses low end as resonance rises; give some of it back so the sound stays usable
+            return y * (1.0 + kfb * (diode ? 0.45 : 0.3));
+        }
+
         double sr = 44100;
         Stage stage = Stage::Idle;
-        double stageTime = 0, amp = 0, fenv = 0, penv = 0;
+        double stageTime = 0, amp = 0, fenv = 0, penv = 0, aenv = 0, accSm = 0;
         double notePos = 48, noteTarget = 48;
+        double driftSemis = 0, driftCut = 1;
         float vel = 0.8f;
+        bool accented = false;
         int note = -1;
         std::array<double, 8> uniPhase {};
-        double ph2 = 0, phSub = 0, phMod = 0;
+        double ph2 = 0, phSub = 0, phMod = 0, fb1 = 0, fb2 = 0;
         std::array<SVF, 2> filt {};
+        std::array<LadderState, 2> ladder {};
         uint32_t rng = 22222;
     };
 
@@ -289,14 +402,14 @@ namespace lowflow
             held.fill (-1); numHeld = 0;
         }
 
-        void noteOn (int note, float velocity, const Controls& c)
+        void noteOn (int note, float velocity, const Engine& e, const Controls& c)
         {
             if (c.mono)
             {
                 const bool overlapping = numHeld > 0 && voices[0].active();
                 pushHeld (note);
                 // glide only when notes overlap (rolling slides), retrigger unless legato
-                voices[0].start (note, velocity, overlapping, ! (overlapping && c.legato));
+                voices[0].start (note, foldNote (note, c.floorNote), velocity, overlapping, ! (overlapping && c.legato), e, c);
                 lastVel = velocity;
             }
             else
@@ -309,11 +422,11 @@ namespace lowflow
                     for (auto& v : voices) if (v.age < best->age) best = &v;
                 }
                 best->age = ++counter;
-                best->start (note, velocity, false, true);
+                best->start (note, foldNote (note, c.floorNote), velocity, false, true, e, c);
             }
         }
 
-        void noteOff (int note, const Controls& c)
+        void noteOff (int note, const Engine& e, const Controls& c)
         {
             if (c.mono)
             {
@@ -321,7 +434,10 @@ namespace lowflow
                 removeHeld (note);
                 if (note != top) return;
                 if (numHeld > 0)
-                    voices[0].start (held[(size_t) (numHeld - 1)], lastVel, true, ! c.legato); // fall back to held note
+                {
+                    const int back = held[(size_t) (numHeld - 1)];
+                    voices[0].start (back, foldNote (back, c.floorNote), lastVel, true, ! c.legato, e, c); // fall back to held note
+                }
                 else
                     voices[0].stop();
             }
@@ -347,6 +463,9 @@ namespace lowflow
             else
                 for (auto& v : voices) v.render (L, R, n, e, c);
         }
+
+        int  soundingNote() const { return voices[0].active() ? voices[0].currentNote() : -1; }
+        bool accentNow() const { return voices[0].active() && voices[0].isAccented(); }
 
     private:
         void pushHeld (int note)
