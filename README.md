@@ -12,7 +12,7 @@ Deep synth bass for house (VST3 / AU / Standalone). Sister plugin to [LowRoll](h
 
 ## Install (Mac)
 
-One command installs or updates LowRoll and LowFlow with no Apple warning:
+One command installs or updates LowRoll, LowFlow and Cordz with no Apple warning:
 
 ```
 curl -fsSL https://raw.githubusercontent.com/armyzennbeats-sys/lowflow/main/install.sh | bash

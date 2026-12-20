@@ -1,6 +1,6 @@
 LOWFLOW - deep synth bass (macOS)
 
-EASIEST INSTALL (no Apple warning, installs LowRoll + LowFlow): quit FL Studio, open Terminal and paste:
+EASIEST INSTALL (no Apple warning, installs LowRoll + LowFlow + Cordz): quit FL Studio, open Terminal and paste:
 
 curl -fsSL https://raw.githubusercontent.com/armyzennbeats-sys/lowflow/main/install.sh | bash
 
