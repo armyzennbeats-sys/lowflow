@@ -1,0 +1,26 @@
+LOWFLOW - deep synth bass (macOS)
+
+EASIEST INSTALL (no Apple warning): quit FL Studio, open Terminal and paste:
+
+cd /tmp && rm -rf LowFlowInstall && mkdir LowFlowInstall && cd LowFlowInstall && curl -L -o LowFlow.zip https://github.com/armyzennbeats-sys/lowflow/releases/latest/download/LowFlow-macOS.zip && ditto -x -k LowFlow.zip . && mkdir -p ~/Library/Audio/Plug-Ins/VST3 && rm -rf ~/Library/Audio/Plug-Ins/VST3/LowFlow.vst3 && cp -R LowFlow/LowFlow.vst3 ~/Library/Audio/Plug-Ins/VST3/ && xattr -cr ~/Library/Audio/Plug-Ins/VST3/LowFlow.vst3 && echo "LOWFLOW INSTALLED"
+
+MANUAL INSTALL
+   Copy LowFlow.vst3 to ~/Library/Audio/Plug-Ins/VST3/ then run in Terminal:
+   xattr -cr ~/Library/Audio/Plug-Ins/VST3/LowFlow.vst3
+
+FL STUDIO
+   Options > Manage plugins > Find installed plugins. Add it from the Channel rack: + > LowFlow.
+
+USING IT
+   BROWSE / the sound name   pick from 54 sounds in 9 categories, filter by genre, star favourites
+   < >                       flip through sounds while your loop plays
+   Envelope graph            drag the points; drag the middle of the decay to bend it
+   Lock settings             keep your filter, envelope and glide when you change sounds
+   Sidechain                 pumps on every quarter note; pick a shape, or drag on the graph to draw one
+   Bend                      only the low end ducks, the top rings through
+   Break                     one knob for breakdowns: high-pass sweep + sidechain off
+   FX tab                    erosion, distortion, delay, reverb, chorus, phaser; drag cards to reorder
+
+PAIRS WITH LOWROLL
+   Put LowRoll on one channel with its built-in synth off, send its MIDI out to LowFlow,
+   or drag LowRoll's MIDI onto a LowFlow pattern.
