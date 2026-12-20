@@ -10,6 +10,14 @@ Deep synth bass for house (VST3 / AU / Standalone). Sister plugin to [LowRoll](h
 - Built-in quarter-note sidechain: 8 shapes or draw your own, multiband "bend" so only the lows duck
 - BREAK: one knob for breakdowns (high-pass sweep + sidechain off)
 
+## Install (Mac)
+
+One command installs or updates LowRoll and LowFlow with no Apple warning:
+
+```
+curl -fsSL https://raw.githubusercontent.com/armyzennbeats-sys/lowflow/main/install.sh | bash
+```
+
 ## Download
 
 Every push to `main` builds on GitHub's macOS machines and is checked with pluginval, auval and the
