@@ -25,7 +25,7 @@ endif()
 
 juce_add_plugin(LowFlow
     PRODUCT_NAME "LowFlow"
-    COMPANY_NAME "LowRoll"
+    COMPANY_NAME "World Is Bond"
     BUNDLE_ID "com.lowroll.lowflow"
     PLUGIN_MANUFACTURER_CODE Lwrl
     PLUGIN_CODE LwF1

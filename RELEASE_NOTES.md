@@ -1,3 +1,5 @@
+Plugins are now listed under the vendor name **World Is Bond** in your DAW (Logic: AU Instruments > World Is Bond). Existing projects keep working.
+
 ## What's new in LowFlow 2.0
 
 - **69 sounds, rebuilt from research.** Each genre's bass was checked against how its classic
