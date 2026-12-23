@@ -5,7 +5,7 @@
 set -e
 
 # repo:PluginName - add new plugins here
-PLUGINS="lowroll:LowRoll lowflow:LowFlow cordz:Cordz thedrop:TheDrop carve:CARVE"
+PLUGINS="lowroll:LowRoll lowflow:LowFlow cordz:Cordz thedrop:TheDrop carve:CARVE cntnt:CNTNT"
 
 VST3="$HOME/Library/Audio/Plug-Ins/VST3"
 AU="$HOME/Library/Audio/Plug-Ins/Components"
@@ -26,6 +26,11 @@ for entry in $PLUGINS; do
   cp -R "$TMP/$name/$name/$name.vst3" "$VST3/"
   cp -R "$TMP/$name/$name/$name.component" "$AU/"
   xattr -cr "$VST3/$name.vst3" "$AU/$name.component"
+  # plugins that come with an app (CNTNT) also get it in Applications
+  if [ -d "$TMP/$name/$name/$name.app" ]; then
+    APPS="/Applications"; [ -w "$APPS" ] || { APPS="$HOME/Applications"; mkdir -p "$APPS"; }
+    rm -rf "$APPS/$name.app"; cp -R "$TMP/$name/$name/$name.app" "$APPS/"; xattr -cr "$APPS/$name.app"
+  fi
   echo "  $name installed"
 done
 
